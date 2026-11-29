@@ -44,6 +44,7 @@ interface Message {
   id: string;
   role: "user" | "assistant";
   blocks: MessageBlock[];
+  status?: "in_progress" | "completed" | "failed" | "interrupted";
 }
 
 interface PendingFile {
@@ -57,6 +58,22 @@ interface SessionRow {
   title?: string;
   status: string;
   startedAt: string;
+}
+
+function toMessages(data: { messages?: unknown[] }): Message[] {
+  return ((data.messages ?? []) as any[]).map(
+    (m: any) =>
+      ({
+        id: m.id ?? Math.random().toString(36),
+        role: m.role,
+        blocks: Array.isArray(m.blocks)
+          ? m.blocks
+          : m.content
+            ? [{ type: "text", text: m.content }]
+            : [],
+        ...(m.status ? { status: m.status } : {}),
+      }) as Message,
+  );
 }
 
 export function AgentChat() {
@@ -155,19 +172,7 @@ export function AgentChat() {
             );
             if (res.ok) {
               const data = await res.json();
-              const msgs: Message[] = (data.messages ?? []).map(
-                (m: any) =>
-                  ({
-                    id: m.id ?? Math.random().toString(36),
-                    role: m.role,
-                    blocks: Array.isArray(m.blocks)
-                      ? m.blocks
-                      : m.content
-                        ? [{ type: "text", text: m.content }]
-                        : [],
-                  } as Message),
-              );
-              setMessages(msgs);
+              setMessages(toMessages(data));
             }
           } catch {
             // swallow — session list still visible, user can click manually
@@ -220,19 +225,7 @@ export function AgentChat() {
           return;
         }
         const data = await res.json();
-        const msgs: Message[] = (data.messages ?? []).map(
-          (m: any) =>
-            ({
-              id: m.id ?? Math.random().toString(36),
-              role: m.role,
-              blocks: Array.isArray(m.blocks)
-                ? m.blocks
-                : m.content
-                  ? [{ type: "text", text: m.content }]
-                  : [],
-            } as Message),
-        );
-        setMessages(msgs);
+        setMessages(toMessages(data));
         setSessionId(id);
         setSessionTitle(sessions.find((s) => s.id === id)?.title ?? null);
         setError("");
@@ -359,6 +352,7 @@ export function AgentChat() {
         id: assistantId,
         role: "assistant",
         blocks: [],
+        status: "in_progress",
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
@@ -553,19 +547,45 @@ export function AgentChat() {
               ),
             );
             scrollBottom();
+          } else if (eventType === "session") {
+            // Early session announcement — written before the model runs so a
+            // reload mid-turn can find this conversation again.
+            if (p.sessionId) {
+              const sid = p.sessionId;
+              setSessionId(sid);
+              try {
+                localStorage.setItem("mss_last_session", sid);
+              } catch {}
+              setSessions((prev) => {
+                if (prev.some((s) => s.id === sid)) return prev;
+                return [
+                  ...prev,
+                  {
+                    id: sid,
+                    title: text.slice(0, 60),
+                    status: "active",
+                    startedAt: new Date().toISOString(),
+                  },
+                ];
+              });
+              if (!sessionTitle) setSessionTitle(text.slice(0, 60));
+            }
           } else if (eventType === "done") {
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      blocks: p.response
-                        ? [...accumulatedBlocks, { type: "text", text: p.response }]
-                        : [...accumulatedBlocks],
-                    }
-                  : m,
-              ),
-            );
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const hasText = accumulatedBlocks.some(
+                  (b) => b.type === "text" && (b.text ?? "").trim(),
+                );
+                return {
+                  ...m,
+                  status: "completed",
+                  blocks:
+                    p.response && !hasText
+                      ? [...accumulatedBlocks, { type: "text", text: p.response }]
+                      : [...accumulatedBlocks],
+                };
+              }));
             if (p.sessionId) {
               const newSessionId = p.sessionId;
               setSessionId(newSessionId);
@@ -585,15 +605,40 @@ export function AgentChat() {
               await fetchSessions();
             }
             if (p.sessionId && !sessionTitle) setSessionTitle(text.slice(0, 60));
+            // Reconcile with the persisted transcript so ordering/any turn that
+            // completed while this page was loading matches the server.
+            const sid = p.sessionId ?? sessionId;
+            if (sid) {
+              try {
+                const res = await fetch(
+                  `/api/mss/agent/sessions/${encodeURIComponent(sid)}/messages`,
+                  { credentials: "same-origin" },
+                );
+                if (res.ok) {
+                  const data = await res.json();
+                  setMessages(toMessages(data));
+                }
+              } catch {
+                // keep the streamed view
+              }
+            }
             scrollBottom();
           } else if (eventType === "error") {
             const nothingDelivered = accumulatedBlocks.length === 0;
             if (nothingDelivered) {
               setError(p.message || "Chat failed");
-            } else {
               setMessages((prev) =>
                 prev.map((m) =>
-                  m.id === assistantId ? { ...m, blocks: [] } : m,
+                  m.id === assistantId ? { ...m, status: "failed" } : m,
+                ),
+              );
+            } else {
+              // Keep whatever streamed before the error so context isn't lost.
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, status: "interrupted", blocks: [...accumulatedBlocks] }
+                    : m,
                 ),
               );
             }
@@ -657,6 +702,43 @@ export function AgentChat() {
   useEffect(() => {
     scrollBottom();
   }, [messages]);
+
+  // Reload recovery: the server keeps running a turn after the page reloads.
+  // If the loaded conversation has an in-flight assistant turn, poll until it
+  // finalizes so the user sees the completed turn without another refresh.
+  const hasInProgress = messages.some(
+    (m) => m.role === "assistant" && m.status === "in_progress",
+  );
+  useEffect(() => {
+    if (!sessionId || sending || !hasInProgress) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    const tick = async () => {
+      if (cancelled) return;
+      attempts += 1;
+      try {
+        const res = await fetch(
+          `/api/mss/agent/sessions/${encodeURIComponent(sessionId)}/messages`,
+          { credentials: "same-origin" },
+        );
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setMessages(toMessages(data));
+        }
+      } catch {
+        // keep polling
+      }
+      if (!cancelled && attempts < 300) {
+        timer = setTimeout(tick, 2000);
+      }
+    };
+    timer = setTimeout(tick, 1500);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [sessionId, sending, hasInProgress]);
 
   // WP1: subscribe to the user's scan_event bus while a session is open.
   // Events are accepted only when event.sessionId === sessionId, so two
@@ -905,6 +987,21 @@ export function AgentChat() {
                   }
                   return null;
                 })}
+                {msg.status === "in_progress" && (
+                  <div className="text-xs text-fg-muted font-mono px-1">
+                    Agent is working…
+                  </div>
+                )}
+                {msg.status === "interrupted" && (
+                  <div className="text-xs text-amber-500 font-mono px-1">
+                    [interrupted — send a message to continue]
+                  </div>
+                )}
+                {msg.status === "failed" && (
+                  <div className="text-xs text-rose-400 font-mono px-1">
+                    [turn failed]
+                  </div>
+                )}
               </>
             )}
             {msg.role === "user" && (

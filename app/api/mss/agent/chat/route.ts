@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import {
   sendClineMessage,
   startClineSession,
   isClineAuthError,
+  withClineSessionLock,
 } from "@/lib/clin/cline-session";
 
 const chatSchema = z.object({
@@ -17,6 +19,30 @@ const chatSchema = z.object({
 });
 
 export const dynamic = "force-dynamic";
+
+// Track the chat session row BEFORE the turn runs so a page reload mid-turn
+// still finds the conversation in the session list (previously this only ran
+// after the turn completed, so a reload during a first turn lost everything).
+async function trackSession(
+  sessionId: string,
+  userId: string,
+  title: string,
+): Promise<void> {
+  try {
+    await db.mssAgentSession.upsert({
+      where: { id: sessionId },
+      update: { status: "active" },
+      create: {
+        id: sessionId,
+        userId,
+        status: "active",
+        title: title ? title.slice(0, 60) : undefined,
+      },
+    });
+  } catch {
+    // Session tracking failure must not block a chat turn.
+  }
+}
 
 // POST /api/mss/agent/chat — Chat with the MSS Agent (real ClineCore session).
 // Replaces the echo stub: every turn now runs through `ClineCore.start`/`send`,
@@ -43,49 +69,57 @@ export async function POST(req: Request) {
   const { message, sessionId, modelId, userImages, userFiles } = parsed.data;
   const wantSSE = req.headers.get("accept")?.includes("text/event-stream");
 
+  // Decide the session id up front (new chats get a server-generated id) so the
+  // row exists and can be announced before the long turn starts.
+  const effectiveSessionId = sessionId ?? randomUUID();
+  await trackSession(effectiveSessionId, session.userId, message);
+
   // ── non-SSE path: existing JSON response (fallback) ─────────────────────
   if (!wantSSE) {
     let result;
     try {
-      if (sessionId) {
-        // sendClineMessage cold-resumes internally (Phase 0 R1) when ClineCore
-        // lost the session — do NOT fall back to startClineSession here (that
-        // was amnesia: new prompt only, no history, and R2 double-persist risk).
-        result = await sendClineMessage({
-          sessionId,
-          userId: session.userId,
-          prompt: message,
-          userImages,
-          userFiles,
-        });
-        // Only recreate when the session row itself is unknown (deleted / never
-        // started) — not for generic send failures.
-        if (
-          result.status === "failed" &&
-          typeof result.error === "string" &&
-          /session_not_found|session not found|unusable session|cline_disconnected/i.test(
-            result.error
-          )
-        ) {
-          result = await startClineSession({
+      result = await withClineSessionLock(effectiveSessionId, async () => {
+        if (sessionId) {
+          // sendClineMessage cold-resumes internally (Phase 0 R1) when ClineCore
+          // lost the session — do NOT fall back to startClineSession here (that
+          // was amnesia: new prompt only, no history, and R2 double-persist risk).
+          let r = await sendClineMessage({
+            sessionId,
             userId: session.userId,
             prompt: message,
-            sessionId,
-            modelId,
             userImages,
             userFiles,
-            resume: true,
           });
+          // Only recreate when the session row itself is unknown (deleted / never
+          // started) — not for generic send failures.
+          if (
+            r.status === "failed" &&
+            typeof r.error === "string" &&
+            /session_not_found|session not found|unusable session|cline_disconnected/i.test(
+              r.error,
+            )
+          ) {
+            r = await startClineSession({
+              userId: session.userId,
+              prompt: message,
+              sessionId,
+              modelId,
+              userImages,
+              userFiles,
+              resume: true,
+            });
+          }
+          return r;
         }
-      } else {
-        result = await startClineSession({
+        return startClineSession({
           userId: session.userId,
           prompt: message,
+          sessionId: effectiveSessionId,
           modelId,
           userImages,
           userFiles,
         });
-      }
+      });
     } catch (err) {
       return NextResponse.json(
         {
@@ -97,49 +131,33 @@ export async function POST(req: Request) {
       );
     }
 
-  if (result.status === "failed") {
-    const isAuthFailure =
-      result.error === "cline_disconnected" ||
-      (typeof result.error === "string" && isClineAuthError(result.error));
-    if (isAuthFailure) {
+    if (result.status === "failed") {
+      const isAuthFailure =
+        result.error === "cline_disconnected" ||
+        (typeof result.error === "string" && isClineAuthError(result.error));
+      if (isAuthFailure) {
+        return NextResponse.json(
+          {
+            error: "connect_cline_first",
+            response:
+              "Connect your Cline account first (Settings → Cline → \"Log in to Cline\"), then start a new chat.",
+            sessionId: null,
+            clineReady: false,
+          },
+          { status: 400 },
+        );
+      }
       return NextResponse.json(
         {
-          error: "connect_cline_first",
-          response:
-            "Connect your Cline account first (Settings → Cline → \"Log in to Cline\"), then start a new chat.",
+          error: result.error ?? "Cline session failed",
           sessionId: null,
           clineReady: false,
         },
-        { status: 400 },
+        { status: 500 },
       );
     }
-    return NextResponse.json(
-      {
-        error: result.error ?? "Cline session failed",
-        sessionId: null,
-        clineReady: false,
-      },
-      { status: 500 },
-    );
-  }
 
-  // Track the chat session per user so the previous-chat list (A-0d) has rows.
-  try {
-    await db.mssAgentSession.upsert({
-      where: { id: result.sessionId },
-      update: { status: "active" },
-      create: {
-        id: result.sessionId,
-        userId: session.userId,
-        status: "active",
-        title: message ? message.slice(0, 60) : undefined,
-      },
-    });
-  } catch {
-    // Session tracking failure must not block a successful chat response.
-  }
-
-  return NextResponse.json({
+    return NextResponse.json({
       response: result.response,
       thinking: result.thinking,
       sessionId: result.sessionId,
@@ -160,73 +178,90 @@ export async function POST(req: Request) {
         }
       };
 
+      // Closing an already-cancelled stream (client reloaded mid-turn) throws;
+      // never let that turn into an unhandled rejection.
+      const close = () => {
+        try {
+          controller.close();
+        } catch {
+          // already closed / cancelled
+        }
+      };
+
+      // Announce the session id immediately (before the model runs) so the
+      // client can write mss_last_session and survive a reload mid-turn.
+      enqueue("session", { sessionId: effectiveSessionId });
+
       let result;
       try {
-        if (sessionId) {
-          // Same as non-SSE: send cold-resumes internally on lost ClineCore
-          // session (R1); no blanket start fallback (amnesia + R2).
-          result = await sendClineMessage(
-            {
-              sessionId,
-              userId: session.userId,
-              prompt: message,
-              userImages,
-              userFiles,
-            },
-            (event) => enqueue(event.type, event.data),
-          );
-          if (
-            result.status === "failed" &&
-            typeof result.error === "string" &&
-            /session_not_found|session not found|unusable session/i.test(result.error)
-          ) {
-            result = await startClineSession(
+        result = await withClineSessionLock(effectiveSessionId, async () => {
+          if (sessionId) {
+            // Same as non-SSE: send cold-resumes internally on lost ClineCore
+            // session (R1); no blanket start fallback (amnesia + R2).
+            let r = await sendClineMessage(
               {
+                sessionId,
                 userId: session.userId,
                 prompt: message,
-                sessionId,
-                modelId,
                 userImages,
                 userFiles,
-                resume: true,
               },
               (event) => enqueue(event.type, event.data),
             );
-          } else if (
-            result.status === "failed" &&
-            typeof result.error === "string" &&
-            result.error === "cline_disconnected"
-          ) {
-            result = await startClineSession(
-              {
-                userId: session.userId,
-                prompt: message,
-                sessionId,
-                modelId,
-                userImages,
-                userFiles,
-                resume: true,
-              },
-              (event) => enqueue(event.type, event.data),
-            );
+            if (
+              r.status === "failed" &&
+              typeof r.error === "string" &&
+              /session_not_found|session not found|unusable session/i.test(r.error)
+            ) {
+              r = await startClineSession(
+                {
+                  userId: session.userId,
+                  prompt: message,
+                  sessionId,
+                  modelId,
+                  userImages,
+                  userFiles,
+                  resume: true,
+                },
+                (event) => enqueue(event.type, event.data),
+              );
+            } else if (
+              r.status === "failed" &&
+              typeof r.error === "string" &&
+              r.error === "cline_disconnected"
+            ) {
+              r = await startClineSession(
+                {
+                  userId: session.userId,
+                  prompt: message,
+                  sessionId,
+                  modelId,
+                  userImages,
+                  userFiles,
+                  resume: true,
+                },
+                (event) => enqueue(event.type, event.data),
+              );
+            }
+            return r;
           }
-        } else {
-          result = await startClineSession(
+          return startClineSession(
             {
               userId: session.userId,
               prompt: message,
+              sessionId: effectiveSessionId,
               modelId,
               userImages,
               userFiles,
             },
             (event) => enqueue(event.type, event.data),
           );
-        }
+        });
       } catch (err) {
         enqueue("error", {
           message: err instanceof Error ? err.message : "Cline session failed",
         });
-        controller.close();
+        close();
         return;
       }
 
@@ -249,23 +284,8 @@ export async function POST(req: Request) {
             clineReady: false,
           });
         }
-        controller.close();
+        close();
         return;
-      }
-
-      try {
-        await db.mssAgentSession.upsert({
-          where: { id: result.sessionId },
-          update: { status: "active" },
-          create: {
-            id: result.sessionId,
-            userId: session.userId,
-            status: "active",
-            title: message ? message.slice(0, 60) : undefined,
-          },
-        });
-      } catch {
-        // Session tracking failure must not block a successful chat response.
       }
 
       enqueue("done", {
@@ -274,7 +294,7 @@ export async function POST(req: Request) {
         thinking: result.thinking,
         clineReady: true,
       });
-      controller.close();
+      close();
     },
   });
 

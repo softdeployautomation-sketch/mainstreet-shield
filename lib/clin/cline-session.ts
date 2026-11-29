@@ -241,6 +241,19 @@ function extractTurnResult(messages: MessageWithMetadata[]): ClineTurnResult {
   return { response, thinking };
 }
 
+/** Plain text of a transcript message (for prompt de-duplication on resume). */
+function messageText(m: MessageWithMetadata): string {
+  const content = m.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((b) => b.type === "text")
+      .map((b) => (b as { text?: string }).text ?? "")
+      .join("");
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------------------
 // 2B-5: SSE event translation for live thinking + tool chips during a turn.
 // Maps CoreSessionEvent / AgentEvent shapes to UI-facing stream events.
@@ -399,6 +412,231 @@ function translateCoreEvent(event: CoreSessionEvent): ClineStreamEvent | null {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Turn serialization + ordered block accumulation (reload persistence).
+//
+// Turns on the same chat session must not overlap: if a page is reloaded
+// mid-turn and the user immediately sends another message, a second
+// core.send()/core.start() on the same session would collide
+// (`session_run_in_progress`) and the cold-resume path would rebuild the
+// session from an incomplete transcript, clobbering the running turn.
+// Chain turns per session id so the second waits for the first to finish.
+// ---------------------------------------------------------------------------
+const _sessionTurnChains = new Map<string, Promise<void>>();
+
+export function withClineSessionLock<T>(
+  sessionId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = _sessionTurnChains.get(sessionId) ?? Promise.resolve();
+  const run = prev.then(
+    () => fn(),
+    () => fn(),
+  );
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  _sessionTurnChains.set(sessionId, tail);
+  void tail.then(() => {
+    if (_sessionTurnChains.get(sessionId) === tail) {
+      _sessionTurnChains.delete(sessionId);
+    }
+  });
+  return run;
+}
+
+/**
+ * Accumulates assistant output in exact arrival order (text → thinking →
+ * tool-call → tool-result → text …) so what is persisted matches what the
+ * client streamed live. Mirrors the client's `accumulatedBlocks` logic.
+ */
+function createTurnAccumulator() {
+  const blocks: MessageBlock[] = [];
+
+  const push = (ev: ClineStreamEvent): void => {
+    const raw = ev.data;
+    const data = (
+      typeof raw === "string" ? { delta: raw, reasoning: raw } : raw ?? {}
+    ) as {
+      delta?: unknown;
+      reasoning?: unknown;
+      toolName?: unknown;
+      input?: unknown;
+      output?: unknown;
+      isError?: unknown;
+      message?: unknown;
+      taskId?: unknown;
+      progress?: unknown;
+      currentStep?: unknown;
+      findings?: unknown;
+    };
+
+    switch (ev.type) {
+      case "content": {
+        const delta = data.delta;
+        if (typeof delta === "string" && delta) {
+          const last = blocks[blocks.length - 1];
+          if (last && last.type === "text") {
+            last.text = (last.text ?? "") + delta;
+          } else {
+            blocks.push({ type: "text", text: delta });
+          }
+        }
+        break;
+      }
+      case "thinking": {
+        const reasoning = data.reasoning;
+        if (typeof reasoning === "string" && reasoning.trim()) {
+          const last = blocks[blocks.length - 1];
+          if (last && last.type === "thinking") {
+            last.thinking = (last.thinking ?? "") + reasoning;
+          } else {
+            blocks.push({ type: "thinking", thinking: reasoning });
+          }
+        }
+        break;
+      }
+      case "tool-call": {
+        blocks.push({
+          type: "tool-call",
+          toolName: typeof data?.toolName === "string" ? data.toolName : "tool",
+          input: data?.input,
+        });
+        break;
+      }
+      case "tool-result": {
+        const toolName = typeof data?.toolName === "string" ? data.toolName : "tool";
+        for (let i = blocks.length - 1; i >= 0; i--) {
+          const b = blocks[i];
+          if (b.type === "tool-call" && b.toolName === toolName && b.output === undefined) {
+            blocks[i] = {
+              ...b,
+              output: data?.output,
+              isError: data?.isError === true,
+            };
+            break;
+          }
+        }
+        break;
+      }
+      case "scan_started":
+      case "scan_progress":
+      case "scan_completed":
+      case "scan_failed": {
+        blocks.push({
+          type: "scan-event",
+          eventType: ev.type,
+          message: typeof data?.message === "string" ? data.message : "",
+          ...(data?.taskId !== undefined ? { taskId: String(data.taskId) } : {}),
+          ...(data?.progress !== undefined
+            ? { progress: data.progress as number | string }
+            : {}),
+          ...(data?.currentStep !== undefined ? { currentStep: String(data.currentStep) } : {}),
+          ...(data?.findings !== undefined ? { findings: data.findings as unknown[] } : {}),
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  return { blocks, push };
+}
+
+type TurnAccumulator = ReturnType<typeof createTurnAccumulator>;
+
+/**
+ * Throttled writer for the in-progress assistant row. Never awaited by the
+ * stream callback (keeps the turn fast) and never overlaps writes.
+ */
+function createTurnFlusher(input: {
+  rowId: string;
+  sessionId: string;
+  userId: string;
+}) {
+  let flushing = false;
+  let stopped = false;
+  let lastAt = 0;
+  let pending: Promise<void> = Promise.resolve();
+
+  const maybe = (acc: TurnAccumulator, force = false): void => {
+    if (stopped) return;
+    const now = Date.now();
+    if (flushing) return;
+    if (!force && now - lastAt < 800) return;
+    lastAt = now;
+    flushing = true;
+    let snapshot: MessageBlock[];
+    try {
+      snapshot = JSON.parse(JSON.stringify(acc.blocks)) as MessageBlock[];
+    } catch {
+      snapshot = [];
+    }
+    pending = persistClineTurn({
+      sessionId: input.sessionId,
+      userId: input.userId,
+      rowId: input.rowId,
+      blocks: snapshot,
+      status: "in_progress",
+    }).finally(() => {
+      flushing = false;
+    });
+  };
+
+  // Stop accepting flushes and wait for any in-flight write to settle so a late
+  // in-progress snapshot can never overwrite the final completed/failed row.
+  const stop = (): Promise<void> => {
+    stopped = true;
+    return pending.catch(() => undefined);
+  };
+
+  return { maybe, stop };
+}
+
+/**
+ * Create the assistant placeholder row before the model starts, and mark any
+ * leftover in-progress row from a prior turn as interrupted (turns on a
+ * session are serialized, so an old in-progress row is stale — e.g. after a
+ * server restart).
+ */
+async function beginAssistantTurn(sessionId: string, userId: string): Promise<string> {
+  try {
+    const prior = await db.clineAgentMessage.findMany({
+      where: { sessionId, role: "assistant" },
+      select: { id: true, content: true },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    for (const row of prior) {
+      const c = row.content as { status?: string; blocks?: unknown[] } | null;
+      if (c?.status === "in_progress") {
+        await db.clineAgentMessage
+          .update({
+            where: { id: row.id },
+            data: { content: { ...c, status: "interrupted" } as Prisma.InputJsonValue },
+          })
+          .catch(() => {
+            // best effort
+          });
+      }
+    }
+  } catch {
+    // best effort — never block a turn on cleanup
+  }
+
+  const row = await db.clineAgentMessage.create({
+    data: {
+      sessionId,
+      userId,
+      role: "assistant",
+      content: { blocks: [], status: "in_progress" } as Prisma.InputJsonValue,
+    },
+  });
+  return row.id;
+}
+
 export interface StartClineSessionInput {
   userId: string;
   prompt: string;
@@ -412,6 +650,14 @@ export interface StartClineSessionInput {
    * When true, history already in DB is NOT re-persisted (only the new turn).
    */
   resume?: boolean;
+  /**
+   * When the caller already persisted this turn's user message (e.g.
+   * sendClineMessage failed and falls back to cold resume), skip re-persisting
+   * it so the transcript doesn't get a duplicate prompt row.
+   */
+  skipUserPersist?: boolean;
+  /** Reuse an assistant placeholder row created by the caller instead of a new one. */
+  assistantRowId?: string;
 }
 
 export interface StartClineSessionResult {
@@ -4133,28 +4379,32 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
 // recreation across serverless invocations.
 // Phase 0 R4: also store scanEvents on the assistant row so chips survive reload.
 // Phase 0 R2: callers persist only the NEW turn — never re-write prior history.
+//
+// Reload fix: the assistant row is created empty (status "in_progress") BEFORE
+// the model runs, updated incrementally during streaming, then finalized. When
+// `rowId` is given this updates that row instead of creating a new one.
 // ---------------------------------------------------------------------------
-export async function persistClineTurn(input: {
-  sessionId: string;
-  userId: string;
-  // userPrompt is no longer persisted here — the user row is written before
-  // core.send() so it survives a page reload mid-turn. This function now only
-  // persists the assistant response row.
-  assistantResponse: string;
-  thinking: string[];
-  tools: ToolCall[];
+export type AssistantTurnStatus =
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
+/** Build ordered blocks from a completed turn (fallback when no live stream). */
+function buildTurnBlocks(input: {
+  assistantResponse?: string;
+  thinking?: string[];
+  tools?: ToolCall[];
   scanEvents?: ScanEvent[];
-}): Promise<void> {
-  // Build ordered blocks: text first (if any), then thinking, then
-  // tool-call/tool-result pairs, then scan events — matching arrival order.
-  const blocks: unknown[] = [];
+}): MessageBlock[] {
+  const blocks: MessageBlock[] = [];
   if (input.assistantResponse && input.assistantResponse.trim()) {
     blocks.push({ type: "text", text: input.assistantResponse });
   }
-  for (const t of input.thinking) {
+  for (const t of input.thinking ?? []) {
     if (t && t.trim()) blocks.push({ type: "thinking", thinking: t });
   }
-  for (const tool of input.tools) {
+  for (const tool of input.tools ?? []) {
     blocks.push({
       type: "tool-call",
       toolName: tool.toolName,
@@ -4180,13 +4430,51 @@ export async function persistClineTurn(input: {
       ...(se.findings !== undefined ? { findings: se.findings } : {}),
     });
   }
+  return blocks;
+}
+
+export async function persistClineTurn(input: {
+  sessionId: string;
+  userId: string;
+  // userPrompt is no longer persisted here — the user row is written before
+  // core.send() so it survives a page reload mid-turn. This function only
+  // persists the assistant response row.
+  assistantResponse?: string;
+  thinking?: string[];
+  tools?: ToolCall[];
+  scanEvents?: ScanEvent[];
+  /** Update this existing assistant row instead of creating a new one. */
+  rowId?: string;
+  /** Turn lifecycle marker stored alongside the blocks (in the content JSON). */
+  status?: AssistantTurnStatus;
+  /** Pre-built ordered blocks (preferred — preserves live stream order). */
+  blocks?: MessageBlock[];
+  /** Error text for failed turns. */
+  error?: string;
+}): Promise<void> {
+  const blocks = input.blocks ?? buildTurnBlocks(input);
+  const content: Record<string, unknown> = { blocks };
+  if (input.status) content.status = input.status;
+  if (input.error) content.error = input.error;
+
+  if (input.rowId) {
+    await db.clineAgentMessage
+      .update({
+        where: { id: input.rowId },
+        data: { content: content as Prisma.InputJsonValue },
+      })
+      .catch(() => {
+        // best effort — a dropped incremental flush must never fail the turn
+      });
+    return;
+  }
 
   await db.clineAgentMessage.create({
     data: {
       sessionId: input.sessionId,
       userId: input.userId,
       role: "assistant",
-      content: { blocks } as any,
+      content: content as Prisma.InputJsonValue,
     },
   });
 }
@@ -4207,6 +4495,18 @@ export async function startClineSession(
       creds = await resolveClineCredentials(input.userId);
     }
     if (!creds) {
+      if (input.assistantRowId) {
+        await persistClineTurn({
+          sessionId: input.sessionId ?? "",
+          userId: input.userId,
+          rowId: input.assistantRowId,
+          blocks: [],
+          status: "failed",
+          error: "cline_disconnected",
+        }).catch(() => {
+          // best effort
+        });
+      }
       return {
         sessionId: "",
         response: "",
@@ -4225,11 +4525,9 @@ export async function startClineSession(
 
   const modelId = input.modelId ?? creds.modelId ?? "anthropic/claude-sonnet-4-20250514";
 
-  // Accumulate SSE events during turn for persistence fallback
-  let sseResponse = "";
-  let sseThinking: string[] = [];
-  let sseTools: ToolCall[] = [];
-  const sseScanEvents: ScanEvent[] = [];
+  // Ordered accumulator mirrors the live SSE stream so the persisted turn
+  // matches what the client rendered (text/tool interleaving preserved).
+  const acc = createTurnAccumulator();
 
   // Phase 0 R1: cold resume — seed the model with DB transcript so it is not
   // amnesiac after ClineCore restart. History rows stay as-is (R2: no re-persist).
@@ -4237,51 +4535,95 @@ export async function startClineSession(
   if (input.resume) {
     try {
       const history = await readClineMessages(sessionId);
-      if (history.length > 0) initialMessages = history;
+      // Drop empty assistant placeholders (e.g. an in-progress row from a
+      // crashed turn) so the model isn't sent empty assistant turns.
+      const cleaned = history.filter((m) => {
+        const c = (m as { content?: unknown }).content;
+        if (Array.isArray(c)) return c.length > 0;
+        if (typeof c === "string") return c.trim().length > 0;
+        return true;
+      });
+      // If the caller already persisted this turn's user prompt (send failed
+      // → cold resume), drop that trailing row so the prompt isn't duplicated.
+      if (input.skipUserPersist && cleaned.length > 0) {
+        const last = cleaned[cleaned.length - 1];
+        if (last.role === "user" && messageText(last).trim() === input.prompt.trim()) {
+          cleaned.pop();
+        }
+      }
+      if (cleaned.length > 0) initialMessages = cleaned;
     } catch {
       initialMessages = undefined;
     }
   }
 
+  // FIX-C: persist the user's message immediately so it survives a page reload
+  // during a long-running core.start(). Skipped when the caller already wrote it.
+  if (!input.skipUserPersist) {
+    await db.clineAgentMessage.create({
+      data: {
+        sessionId,
+        userId: input.userId,
+        role: "user",
+        content: { text: input.prompt },
+      },
+    });
+  }
+
+  // Persist the assistant placeholder BEFORE the model runs, then update it
+  // incrementally — so a reload (or restart) mid-turn keeps the partial turn.
+  const assistantRowId =
+    input.assistantRowId ?? (await beginAssistantTurn(sessionId, input.userId));
+  const flusher = createTurnFlusher({
+    rowId: assistantRowId,
+    sessionId,
+    userId: input.userId,
+  });
+
   const turnHandler: OnClineEvent = (ev) => {
-    if (
-      ev.type === "scan_started" ||
-      ev.type === "scan_progress" ||
-      ev.type === "scan_completed" ||
-      ev.type === "scan_failed"
-    ) {
-      sseScanEvents.push(ev.data as ScanEvent);
-    }
     onEvent?.(ev);
   };
 
   const unsubscribe = core.subscribe((event: CoreSessionEvent) => {
     const streamEvent = translateCoreEvent(event);
     if (streamEvent) {
+      acc.push(streamEvent);
       turnHandler(streamEvent);
-      // Accumulate for persistence fallback
-      if (streamEvent.type === "content" && typeof streamEvent.data === "string") {
-        sseResponse += streamEvent.data;
-      } else if (streamEvent.type === "thinking" && typeof streamEvent.data === "string") {
-        sseThinking.push(streamEvent.data);
-      } else if (streamEvent.type === "tool-call" || streamEvent.type === "tool-result") {
-        sseTools.push(streamEvent.data as ToolCall);
-      }
+      flusher.maybe(acc);
     }
   });
   _sessionUnsub.set(sessionId, unsubscribe);
 
-  // FIX-C: persist the user's message immediately so it survives a page reload
-  // during a long-running core.start(). The assistant row is persisted after
-  // the turn completes (see persistClineTurn call below).
-  await db.clineAgentMessage.create({
-    data: {
+  const failTurn = async (
+    error: string,
+    clineReady: boolean,
+  ): Promise<StartClineSessionResult> => {
+    await flusher.stop();
+    let blocks: MessageBlock[] = [];
+    try {
+      blocks = JSON.parse(JSON.stringify(acc.blocks)) as MessageBlock[];
+    } catch {
+      blocks = [];
+    }
+    await persistClineTurn({
       sessionId,
       userId: input.userId,
-      role: "user",
-      content: { text: input.prompt },
-    },
-  });
+      rowId: assistantRowId,
+      blocks,
+      status: "failed",
+      error,
+    }).catch(() => {
+      // best effort
+    });
+    return {
+      sessionId,
+      response: "",
+      thinking: [],
+      status: "failed",
+      error,
+      clineReady,
+    };
+  };
 
   let resultText = "";
   setTurnHandler(sessionId, turnHandler);
@@ -4345,67 +4687,63 @@ export async function startClineSession(
             });
             resultText = retryResult.result?.text ?? "";
           } catch (retryErr) {
-            if (isClineAuthError(retryErr)) {
-              return {
-                sessionId,
-                response: "",
-                thinking: [],
-                status: "failed",
-                error:
-                  retryErr instanceof Error ? retryErr.message : "cline_auth_error",
-                clineReady: false,
-              };
-            }
-            return {
-              sessionId,
-              response: "",
-              thinking: [],
-              status: "failed",
-              error:
-                retryErr instanceof Error ? retryErr.message : String(retryErr),
-              clineReady: true,
-            };
+            return await failTurn(
+              retryErr instanceof Error ? retryErr.message : "cline_auth_error",
+              !isClineAuthError(retryErr),
+            );
           }
         }
       }
       // Fall through to the original auth error return below
-      return {
-        sessionId,
-        response: "",
-        thinking: [],
-        status: "failed",
-        error: err instanceof Error ? err.message : "cline_auth_error",
-        clineReady: false,
-      };
+      return await failTurn(
+        err instanceof Error ? err.message : "cline_auth_error",
+        false,
+      );
     }
-    return {
-      sessionId,
-      response: "",
-      thinking: [],
-      status: "failed",
-      error: err instanceof Error ? err.message : String(err),
-      clineReady: true,
-    };
+    return await failTurn(
+      err instanceof Error ? err.message : String(err),
+      true,
+    );
   } finally {
     setTurnHandler(sessionId, null);
   }
 
   const messages = await core.readMessages(sessionId).catch(() => [] as MessageWithMetadata[]);
   const { response, thinking } = extractTurnResult(messages);
-  const assistantResponse = response || resultText || sseResponse;
+  const accText = acc.blocks
+    .filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
+    .join("");
+  const assistantResponse = response || resultText || accText;
 
-  // Use SSE-accumulated thinking if ClineCore returned none
-  const finalThinking = thinking.length > 0 ? thinking : sseThinking;
+  // Final blocks: prefer the ordered stream accumulation (matches what the
+  // client rendered live); fall back to the final read + thinking.
+  let finalBlocks = acc.blocks.slice();
+  if (assistantResponse) {
+    const hasText = finalBlocks.some(
+      (b) => b.type === "text" && (b.text ?? "").trim(),
+    );
+    if (!hasText) finalBlocks.push({ type: "text", text: assistantResponse });
+  }
+  const finalThinking =
+    thinking.length > 0
+      ? thinking
+      : acc.blocks
+          .filter((b) => b.type === "thinking")
+          .map((b) => b.thinking ?? "")
+          .filter((t) => t.trim());
+  if (finalBlocks.length === 0 && finalThinking.length > 0) {
+    for (const t of finalThinking) finalBlocks.push({ type: "thinking", thinking: t });
+  }
 
-  // B-3: persist only THIS turn (assistant response). User prompt already
-  // persisted before core.start() — see FIX-C above.
+  // B-3: finalize THIS turn's assistant row (created before core.start()).
+  await flusher.stop();
   await persistClineTurn({
     sessionId,
     userId: input.userId,
-    assistantResponse,
-    thinking: finalThinking,
-    tools: sseTools,
-    scanEvents: sseScanEvents,
+    rowId: assistantRowId,
+    blocks: finalBlocks,
+    status: "completed",
   });
 
   return {
@@ -4442,45 +4780,12 @@ export async function sendClineMessage(
   // resume fallback) needs them. Try sending to the existing ClineCore session
   // first; if the session was lost, startClineSession() will handle creds.
 
-  // Accumulate SSE events during turn for persistence fallback
-  let sseResponse = "";
-  let sseThinking: string[] = [];
-  let sseTools: ToolCall[] = [];
-  const sseScanEvents: ScanEvent[] = [];
-
-  const turnHandler: OnClineEvent = (ev) => {
-    if (
-      ev.type === "scan_started" ||
-      ev.type === "scan_progress" ||
-      ev.type === "scan_completed" ||
-      ev.type === "scan_failed"
-    ) {
-      sseScanEvents.push(ev.data as ScanEvent);
-    }
-    onEvent?.(ev);
-  };
-
+  const acc = createTurnAccumulator();
   const core = await getCline();
-  const unsubscribe = core.subscribe((event: CoreSessionEvent) => {
-    const streamEvent = translateCoreEvent(event);
-    if (streamEvent) {
-      turnHandler(streamEvent);
-      // Accumulate for persistence fallback
-      if (streamEvent.type === "content" && typeof streamEvent.data === "string") {
-        sseResponse += streamEvent.data;
-      } else if (streamEvent.type === "thinking" && typeof streamEvent.data === "string") {
-        sseThinking.push(streamEvent.data);
-      } else if (streamEvent.type === "tool-call" || streamEvent.type === "tool-result") {
-        sseTools.push(streamEvent.data as ToolCall);
-      }
-    }
-  });
-  _sessionUnsub.set(input.sessionId, unsubscribe);
-  setTurnHandler(input.sessionId, turnHandler);
 
   // FIX-C: persist the user's message immediately so it survives a page reload
-  // during a long-running core.send(). The assistant row is persisted after the
-  // turn completes (see persistClineTurn call below).
+  // during a long-running core.send(). The assistant placeholder is created
+  // before the model runs and updated incrementally during streaming.
   await db.clineAgentMessage.create({
     data: {
       sessionId: input.sessionId,
@@ -4489,6 +4794,27 @@ export async function sendClineMessage(
       content: { text: input.prompt },
     },
   });
+  const assistantRowId = await beginAssistantTurn(input.sessionId, input.userId);
+  const flusher = createTurnFlusher({
+    rowId: assistantRowId,
+    sessionId: input.sessionId,
+    userId: input.userId,
+  });
+
+  const turnHandler: OnClineEvent = (ev) => {
+    onEvent?.(ev);
+  };
+
+  const unsubscribe = core.subscribe((event: CoreSessionEvent) => {
+    const streamEvent = translateCoreEvent(event);
+    if (streamEvent) {
+      acc.push(streamEvent);
+      turnHandler(streamEvent);
+      flusher.maybe(acc);
+    }
+  });
+  _sessionUnsub.set(input.sessionId, unsubscribe);
+  setTurnHandler(input.sessionId, turnHandler);
 
   try {
     await core.send({
@@ -4502,6 +4828,14 @@ export async function sendClineMessage(
     // which already handles credential checking and force-refresh internally.
     // Do NOT short-circuit on auth errors — that skips cold resume and
     // returns cline_disconnected even when a fresh token could be obtained.
+    // Reuse the user row + assistant placeholder we already wrote so the
+    // resume does not duplicate the prompt or orphan the row.
+    await flusher.stop();
+    try {
+      unsubscribe();
+    } catch {
+      // best effort
+    }
     try {
       const resumed = await startClineSession(
         {
@@ -4511,6 +4845,8 @@ export async function sendClineMessage(
           userImages: input.userImages,
           userFiles: input.userFiles,
           resume: true,
+          skipUserPersist: true,
+          assistantRowId,
         },
         onEvent,
       );
@@ -4523,25 +4859,25 @@ export async function sendClineMessage(
         clineReady: resumed.clineReady,
       };
     } catch (resumeErr) {
-      if (isClineAuthError(resumeErr)) {
-        return {
-          sessionId: input.sessionId,
-          response: "",
-          thinking: [],
-          status: "failed",
-          error:
-            resumeErr instanceof Error ? resumeErr.message : "cline_auth_error",
-          clineReady: false,
-        };
-      }
+      const message =
+        resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
+      await persistClineTurn({
+        sessionId: input.sessionId,
+        userId: input.userId,
+        rowId: assistantRowId,
+        blocks: [],
+        status: "failed",
+        error: message,
+      }).catch(() => {
+        // best effort
+      });
       return {
         sessionId: input.sessionId,
         response: "",
         thinking: [],
         status: "failed",
-        error:
-          resumeErr instanceof Error ? resumeErr.message : String(resumeErr),
-        clineReady: true,
+        error: message,
+        clineReady: !isClineAuthError(resumeErr),
       };
     }
   } finally {
@@ -4550,20 +4886,39 @@ export async function sendClineMessage(
 
   const messages = await core.readMessages(input.sessionId).catch(() => [] as MessageWithMetadata[]);
   const { response, thinking } = extractTurnResult(messages);
-  const assistantResponse = response || sseResponse;
+  const accText = acc.blocks
+    .filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
+    .join("");
+  const assistantResponse = response || accText;
 
-  // Use SSE-accumulated thinking if ClineCore returned none
-  const finalThinking = thinking.length > 0 ? thinking : sseThinking;
+  let finalBlocks = acc.blocks.slice();
+  if (assistantResponse) {
+    const hasText = finalBlocks.some(
+      (b) => b.type === "text" && (b.text ?? "").trim(),
+    );
+    if (!hasText) finalBlocks.push({ type: "text", text: assistantResponse });
+  }
+  const finalThinking =
+    thinking.length > 0
+      ? thinking
+      : acc.blocks
+          .filter((b) => b.type === "thinking")
+          .map((b) => b.thinking ?? "")
+          .filter((t) => t.trim());
+  if (finalBlocks.length === 0 && finalThinking.length > 0) {
+    for (const t of finalThinking) finalBlocks.push({ type: "thinking", thinking: t });
+  }
 
-  // B-3: persist only this turn (assistant response). User prompt already
-  // persisted before core.send() — see FIX-C above. Don't swallow errors.
+  // B-3: finalize this turn's assistant row. User prompt already persisted
+  // before core.send() — see FIX-C above. Don't swallow errors.
+  await flusher.stop();
   await persistClineTurn({
     sessionId: input.sessionId,
     userId: input.userId,
-    assistantResponse,
-    thinking: finalThinking,
-    tools: sseTools,
-    scanEvents: sseScanEvents,
+    rowId: assistantRowId,
+    blocks: finalBlocks,
+    status: "completed",
   });
 
   return {
@@ -4647,6 +5002,8 @@ export interface ClineUiMessage {
   id: string;
   role: "user" | "assistant";
   blocks: MessageBlock[];
+  /** Turn lifecycle from the DB row (assistant only). */
+  status?: AssistantTurnStatus;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -4678,6 +5035,15 @@ function normalizeClineMessageForUi(m: MessageWithMetadata): ClineUiMessage | nu
       ? (inner.role as "user" | "assistant")
       : null;
   if (!role) return null;
+
+  const rawStatus = inner.status ?? wrapper.status;
+  const status: AssistantTurnStatus | undefined =
+    rawStatus === "in_progress" ||
+    rawStatus === "completed" ||
+    rawStatus === "failed" ||
+    rawStatus === "interrupted"
+      ? rawStatus
+      : undefined;
 
   const blocks: MessageBlock[] = [];
   const parts: unknown[] =
@@ -4768,6 +5134,7 @@ function normalizeClineMessageForUi(m: MessageWithMetadata): ClineUiMessage | nu
     id: typeof m.id === "string" ? m.id : randomUUID(),
     role,
     blocks,
+    ...(status ? { status } : {}),
   };
 }
 
@@ -4798,6 +5165,8 @@ function clineAgentMessageToMessage(row: {
     tools?: ToolCall[];
     scanEvents?: ScanEvent[];
     blocks?: unknown[];
+    status?: AssistantTurnStatus;
+    error?: string;
   } | null;
 
   // New-format rows: content.blocks already holds ordered blocks.
@@ -4811,6 +5180,7 @@ function clineAgentMessageToMessage(row: {
       role: row.role as "user" | "assistant",
       content: blocks,
       createdAt: row.createdAt,
+      ...(c.status ? { status: c.status } : {}),
     } as MessageWithMetadata;
   }
 
@@ -4852,6 +5222,7 @@ function clineAgentMessageToMessage(row: {
     role: row.role as "user" | "assistant",
     content: blocks,
     createdAt: row.createdAt,
+    ...(c?.status ? { status: c.status } : {}),
   } as MessageWithMetadata;
 }
 
