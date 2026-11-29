@@ -4433,6 +4433,20 @@ function buildTurnBlocks(input: {
   return blocks;
 }
 
+/** A completed turn must not trail off in reasoning — the model's final
+ *  thinking block arrives after the answer and renders as a stray card below
+ *  it. Drop the trailing thinking run, keeping interleaved thinking intact. */
+function trimTrailingThinking<T extends { type: string }>(blocks: T[]): T[] {
+  let lastNonThinking = -1;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].type !== "thinking") lastNonThinking = i;
+  }
+  if (lastNonThinking === -1 || lastNonThinking === blocks.length - 1) {
+    return blocks;
+  }
+  return blocks.slice(0, lastNonThinking + 1);
+}
+
 export async function persistClineTurn(input: {
   sessionId: string;
   userId: string;
@@ -4452,7 +4466,9 @@ export async function persistClineTurn(input: {
   /** Error text for failed turns. */
   error?: string;
 }): Promise<void> {
-  const blocks = input.blocks ?? buildTurnBlocks(input);
+  const rawBlocks = input.blocks ?? buildTurnBlocks(input);
+  const blocks =
+    input.status === "completed" ? trimTrailingThinking(rawBlocks) : rawBlocks;
   const content: Record<string, unknown> = { blocks };
   if (input.status) content.status = input.status;
   if (input.error) content.error = input.error;
@@ -5171,10 +5187,14 @@ function clineAgentMessageToMessage(row: {
 
   // New-format rows: content.blocks already holds ordered blocks.
   if (c?.blocks && Array.isArray(c.blocks)) {
-    const blocks: ContentBlock[] = [];
+    const rawBlocks: ContentBlock[] = [];
     for (const b of c.blocks) {
-      blocks.push(b as unknown as ContentBlock);
+      rawBlocks.push(b as unknown as ContentBlock);
     }
+    // Completed turns stored before the trailing-thinking fix may still end
+    // in a stray thinking block — hide it on read too.
+    const blocks =
+      c.status === "completed" ? trimTrailingThinking(rawBlocks) : rawBlocks;
     return {
       id: row.id,
       role: row.role as "user" | "assistant",

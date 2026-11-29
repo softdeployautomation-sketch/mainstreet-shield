@@ -60,20 +60,34 @@ interface SessionRow {
   startedAt: string;
 }
 
+function trimTrailingThinking(blocks: MessageBlock[]): MessageBlock[] {
+  let lastNonThinking = -1;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].type !== "thinking") lastNonThinking = i;
+  }
+  if (lastNonThinking === -1 || lastNonThinking === blocks.length - 1) {
+    return blocks;
+  }
+  return blocks.slice(0, lastNonThinking + 1);
+}
+
 function toMessages(data: { messages?: unknown[] }): Message[] {
-  return ((data.messages ?? []) as any[]).map(
-    (m: any) =>
-      ({
-        id: m.id ?? Math.random().toString(36),
-        role: m.role,
-        blocks: Array.isArray(m.blocks)
-          ? m.blocks
-          : m.content
-            ? [{ type: "text", text: m.content }]
-            : [],
-        ...(m.status ? { status: m.status } : {}),
-      }) as Message,
-  );
+  return ((data.messages ?? []) as any[]).map((m: any) => {
+    const rawBlocks: MessageBlock[] = Array.isArray(m.blocks)
+      ? m.blocks
+      : m.content
+        ? [{ type: "text", text: m.content }]
+        : [];
+    return {
+      id: m.id ?? Math.random().toString(36),
+      role: m.role,
+      blocks:
+        m.status === "completed"
+          ? trimTrailingThinking(rawBlocks)
+          : rawBlocks,
+      ...(m.status ? { status: m.status } : {}),
+    } as Message;
+  });
 }
 
 export function AgentChat() {
@@ -571,10 +585,11 @@ export function AgentChat() {
               if (!sessionTitle) setSessionTitle(text.slice(0, 60));
             }
           } else if (eventType === "done") {
+            const completedBlocks = trimTrailingThinking(accumulatedBlocks);
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== assistantId) return m;
-                const hasText = accumulatedBlocks.some(
+                const hasText = completedBlocks.some(
                   (b) => b.type === "text" && (b.text ?? "").trim(),
                 );
                 return {
@@ -582,8 +597,8 @@ export function AgentChat() {
                   status: "completed",
                   blocks:
                     p.response && !hasText
-                      ? [...accumulatedBlocks, { type: "text", text: p.response }]
-                      : [...accumulatedBlocks],
+                      ? [...completedBlocks, { type: "text", text: p.response }]
+                      : [...completedBlocks],
                 };
               }));
             if (p.sessionId) {
