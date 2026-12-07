@@ -15,7 +15,7 @@ const findingSchema = z.object({
 });
 
 // GET /api/mss/agent/findings — list findings for the user's company
-export async function GET() {
+export async function GET(req: Request) {
   const session = await getSession();
   if (!session) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
@@ -25,6 +25,9 @@ export async function GET() {
   if (!pw.user || pw.needPassword) {
     return NextResponse.json({ error: "password required" }, { status: 403 });
   }
+
+  const { searchParams } = new URL(req.url);
+  const include = searchParams.get("include"); // e.g. "synthetic_test_result"
 
   const company = await db.company.findUnique({
     where: { userId: session.userId },
@@ -40,7 +43,22 @@ export async function GET() {
     },
   });
 
-  return NextResponse.json({ findings: company?.agentFindings ?? [] });
+  let findings = company?.agentFindings ?? [];
+
+  // Default: exclude synthetic test results so they are not counted
+  // as genuine vulnerability findings by API consumers.
+  // Use ?include=synthetic_test_result to opt-in to including them.
+  findings = findings.filter((f) => {
+    const ev = f.evidence as { source?: string; result_type?: string } | undefined | null;
+    return !(ev?.source === "synthetic_test_result" && ev?.result_type === "synthetic_test");
+  });
+
+  // Opt-in: include synthetic test results through the general findings endpoint.
+  if (include === "synthetic_test_result") {
+    findings = company?.agentFindings ?? [];
+  }
+
+  return NextResponse.json({ findings });
 }
 
 // POST /api/mss/agent/findings — create a new finding (agent or human)

@@ -89,7 +89,7 @@ export default async function DashboardPage() {
       assets: {
         include: {
           agentFindings: {
-            select: { createdAt: true },
+            select: { createdAt: true, evidence: true },
             orderBy: { createdAt: "desc" },
           },
         },

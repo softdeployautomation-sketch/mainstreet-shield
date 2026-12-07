@@ -58,7 +58,7 @@ export default async function AssetsPage() {
     include: {
       assets: {
         orderBy: { createdAt: "desc" },
-        include: { group: true, agentFindings: { select: { createdAt: true }, orderBy: { createdAt: "desc" } } },
+        include: { group: true, agentFindings: { select: { createdAt: true, evidence: true }, orderBy: { createdAt: "desc" } } },
       },
       groups: {
         orderBy: { name: "asc" },
