@@ -42,6 +42,7 @@ model User {
   notifications     Notification[]    @relation("NotificationUser")
   notificationPreferences NotificationPreference? @relation("NotificationPreferenceUser")
   approvalTokens    ApprovalToken[]   @relation("ApprovalTokenUser")
+  programs          Program[]
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +105,7 @@ model Company {
   groups CompanyAssetGroup[]
   workflows Workflow[]
   agentFindings AgentFinding[]
+  programs Program[]
 }
 
 // Assets a company wants secured / tested
@@ -138,8 +140,11 @@ model CompanyAssetGroup {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   assets  CompanyAsset[]
   reportDocuments ReportDocument[]
+  program   Program?   @relation(fields: [programId], references: [id], onDelete: SetNull)
+  programId String?
 
   @@index([companyId])
+  @@index([programId])
 }
 
 
@@ -657,4 +662,66 @@ model ApprovalToken {
   @@index([token])
   @@index([workflowId])
   @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// Program — normalized bug bounty / security program profile.
+// Phase 5A: policy, scope, restrictions, and requirements for a single program.
+// Data is company-scoped and never shared between programs.
+// ---------------------------------------------------------------------------
+model Program {
+  id                String   @id @default(cuid())
+  companyId         String
+  name              String   // e.g. "Bumble Bug Bounty Program"
+  source            String   // e.g. "bugcrowd", "hackerone", "manual"
+  policyVersion     String?
+  policyRetrievedAt DateTime?
+  status            String   @default("active") // active | archived | draft
+
+  // Normalized program profile data (JSON, source-attributed)
+  eligibleAssets          Json?   // [{ target, type, source, evidence }]
+  excludedAssets          Json?   // [{ target, reason, source }]
+  restrictedAssets        Json?   // [{ target, restriction, reason, source }]
+  permittedCategories     Json?   // string[] — permitted testing categories
+  rateLimits              Json?
+  operationalRestrictions Json?
+  disclosureRequirements  Json?
+  unresolvedQuestions     Json?   // [{ question, source, priority }]
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id])
+  createdById String
+  assetGroups CompanyAssetGroup[]
+  assessments ProgramAssessment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// ProgramAssessment — an assessment run tied to a Program.
+// Phase 5A: links assessment plans to programs, tracks approval binding
+// and scope fingerprint for the program's exact scope.
+// ---------------------------------------------------------------------------
+model ProgramAssessment {
+  id            String   @id @default(cuid())
+  programId     String
+  planId        String   // links to Workflow (assessment_plan_*)
+  scopeFingerprint String  // fingerprint of the approved scope
+  status        String   @default("proposed") // proposed | approved | rejected | executed | revoked
+  approvedById  String?
+  approvedAt    DateTime?
+  revokedAt     DateTime?
+  revokedById   String?
+
+  program   Program   @relation(fields: [programId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([programId])
+  @@index([planId])
+  @@index([status])
 }

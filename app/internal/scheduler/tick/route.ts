@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { startClineSession } from "@/lib/clin/cline-session";
 import { nextRunAt } from "@/lib/workflows/cron";
+import { assertPlanExecutionAllowed } from "@/lib/assessment/approval";
 
 export const runtime = "nodejs";
 export async function POST(req: Request) {
@@ -69,6 +70,41 @@ export async function POST(req: Request) {
 
       // Compute next run time
       const computedNext = nextRunAt(trigger.cron, now) ?? now;
+
+      // Execution boundary enforcement: scheduled assessment plans may only run
+      // after a valid human approval decision. Fail closed — missing, expired,
+      // revoked, rejected or mismatched approval blocks execution. Record a
+      // clear reason and advance the schedule; never silently skip the check.
+      if (trigger.workflow.name.startsWith("assessment_plan_")) {
+        try {
+          await assertPlanExecutionAllowed(
+            trigger.workflow.id,
+            trigger.workflow.companyId
+          );
+        } catch (err) {
+          // Record a failed run with a clear rejection reason so the block is
+          // visible and auditable, not a silent skip.
+          await db.workflowRun.create({
+            data: {
+              workflowId: trigger.workflowId,
+              triggerId: trigger.id,
+              status: "failed",
+              startedAt: now,
+              endedAt: now,
+              output: {
+                blocked: true,
+                reason: "assessment_plan_not_approved",
+                message: err instanceof Error ? err.message : "Approval required before execution",
+              },
+            },
+          });
+          await db.workflowTrigger.update({
+            where: { id: trigger.id },
+            data: { nextRunAt: computedNext },
+          });
+          continue;
+        }
+      }
 
       // Create workflow run (manual-like but with triggerId)
       const run = await db.workflowRun.create({
