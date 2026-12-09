@@ -81,6 +81,76 @@ export async function POST(
       return NextResponse.json({ error: "access denied" }, { status: 403 });
     }
 
+    // Phase 5G-2A.2 Remediation C: if updating an assessment_plan_* workflow's
+    // agent_prompt, validate that all scope assets are eligible under the
+    // associated program. This prevents direct workflow manipulation from
+    // introducing ineligible assets into the assessment execution path.
+    if (workflow.name.startsWith("assessment_plan_") && agent_prompt !== undefined) {
+      let planData: any;
+      try {
+        planData = JSON.parse(agent_prompt);
+      } catch {
+        return NextResponse.json(
+          { error: "invalid_agent_prompt: agent_prompt must be valid JSON" },
+          { status: 400 }
+        );
+      }
+
+      const programId = planData.programId;
+      if (!programId) {
+        return NextResponse.json(
+          { error: "plan_has_no_program: assessment plan must specify a programId" },
+          { status: 400 }
+        );
+      }
+
+      const { getProgram, validateProgramScope } = await import("@/lib/assessment/program");
+      const program = await getProgram(programId, userCompanyId);
+      if (!program) {
+        return NextResponse.json(
+          { error: `program_not_found: ${programId}` },
+          { status: 404 }
+        );
+      }
+
+      // Verify program/asset-group relationship
+      const group = await db.companyAssetGroup.findUnique({
+        where: { id: planData.assetGroupId },
+      });
+      if (!group) {
+        return NextResponse.json(
+          { error: `asset_group_not_found: ${planData.assetGroupId}` },
+          { status: 404 }
+        );
+      }
+      if (group.programId && group.programId !== programId) {
+        return NextResponse.json(
+          {
+            error: `asset_group_program_mismatch: asset group "${planData.assetGroupId}" is not associated with program "${programId}"`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // Validate every included asset against current program scope
+      const includedTargets = (planData.scope?.included ?? []).map((target: string) => ({
+        target,
+        type: null,
+      }));
+      const scopeValidation = validateProgramScope(program, includedTargets);
+      if (!scopeValidation.allEligible) {
+        const rejected = scopeValidation.rejected
+          .map((r) => `${r.target}: ${r.reason}`)
+          .join("; ");
+        return NextResponse.json(
+          {
+            error: `plan_scope_invalid: ${rejected}`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const updated = await db.workflow.update({
       where: { id },
       data: {

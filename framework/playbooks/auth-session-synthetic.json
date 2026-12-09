@@ -1,0 +1,47 @@
+{
+  "playbook_id": "auth-session-synthetic-001",
+  "name": "Authentication and Session Validation — Synthetic Fixture",
+  "version": "1.0.0",
+  "category": "authentication",
+  "description": "Educational synthetic playbook demonstrating authentication boundary verification using mock identities. No live targets are contacted.",
+  "executionMode": "synthetic",
+  "applicable_asset_types": ["web", "api"],
+  "preconditions": ["synthetic_mock_identity_available", "synthetic_session_store_available"],
+  "scope_requirements": ["all_targets_must_be_synthetic_fixtures"],
+  "assessment_objectives": [
+    "Verify that synthetic mock session tokens are validated against the synthetic session store",
+    "Confirm that synthetic unauthenticated access to protected synthetic resources is denied"
+  ],
+  "assessment_stages": [
+    {
+      "stage_id": "auth-synthetic-stage-1",
+      "name": "Synthetic mock identity creation",
+      "objective": "Create synthetic mock user identities and session tokens",
+      "modules": ["synthetic_mock_identity_setup"],
+      "expected_evidence": ["mock_user_created", "mock_session_token_generated"]
+    },
+    {
+      "stage_id": "auth-synthetic-stage-2",
+      "name": "Synthetic session validation",
+      "objective": "Validate synthetic session token against synthetic store",
+      "modules": ["synthetic_session_validate"],
+      "expected_evidence": ["session_validation_result", "token_accepted_or_rejected"]
+    },
+    {
+      "stage_id": "auth-synthetic-stage-3",
+      "name": "Synthetic cleanup",
+      "objective": "Remove all synthetic mock identities and sessions",
+      "modules": ["synthetic_cleanup"],
+      "expected_evidence": ["cleanup_complete", "mock_identities_removed"]
+    }
+  ],
+  "applicable_modules": ["synthetic_mock_identity_setup", "synthetic_session_validate", "synthetic_cleanup"],
+  "expected_evidence": ["mock_user_created", "session_validation_result", "cleanup_complete"],
+  "success_criteria": ["no_live_targets_contacted", "all_fixtures_removed_after_execution", "session_validation_recorded"],
+  "completion_criteria": ["all_stages_completed", "cleanup_verified"],
+  "known_limitations": ["synthetic only — does not test live authentication systems", "mock identities are locally owned and ephemeral"],
+  "remediation_expectations": ["if synthetic session validation reveals a boundary issue in test data, record as synthetic finding only"],
+  "reporting_expectations": ["report must be labeled SYNTHETIC TEST REPORT", "must not be submitted to HackerOne or any bug bounty platform"],
+  "source_module": "mainstreet-shield synthetic infrastructure",
+  "source_module_version": "1.0.0"
+}

@@ -22,6 +22,7 @@ import {
   isAssetRestricted,
   getAssetRestriction,
   computeProgramScopeFingerprint,
+  validateProgramScope,
   ProgramProfile,
   ScopeClassification,
 } from "./program";
@@ -93,7 +94,8 @@ export interface OrchestratedPlan {
 
 export async function analyzeAssetTypes(
   companyId: string,
-  groupId: string
+  groupId: string,
+  programId?: string
 ): Promise<AssetTypeAnalysis> {
   const group = await db.companyAssetGroup.findUnique({
     where: { id: groupId },
@@ -103,19 +105,50 @@ export async function analyzeAssetTypes(
     throw new Error(`Asset group not found: ${groupId}`);
   }
 
+  // Validate group-program relationship if a programId is provided
+  if (programId && group.programId && group.programId !== programId) {
+    throw new Error(
+      `Asset group "${groupId}" is not associated with program "${programId}" (group.programId=${group.programId})`
+    );
+  }
+
   const inScopeAssets = group.assets.filter((a) => a.inScope);
   const outOfScopeAssets = group.assets.filter((a) => !a.inScope);
 
-  const assetTypes = [...new Set(inScopeAssets.map((a) => a.type))];
+  // Phase 5G-2A: enforce program-level eligibility on in-scope group assets.
+  // Asset-group inScope=true never overrides program-level ineligibility.
+  let eligibleInScopeAssets = inScopeAssets;
+  if (programId) {
+    const program = await getProgram(programId, companyId);
+    if (!program) {
+      throw new Error(`Program not found: ${programId}`);
+    }
+    const validation = validateProgramScope(
+      program,
+      inScopeAssets.map((a) => ({ target: a.target, type: a.type }))
+    );
+    if (!validation.allEligible) {
+      const rejectedTargets = validation.rejected.map((r) => r.target).join(", ");
+      throw new Error(
+        `Asset group "${groupId}" contains assets not eligible for program "${programId}": ${rejectedTargets}. ` +
+          `Rejections: ${validation.rejected.map((r) => `${r.target}: ${r.reason}`).join("; ")}`
+      );
+    }
+    eligibleInScopeAssets = inScopeAssets.filter((a) =>
+      validation.eligible.some((r) => r.target === a.target)
+    );
+  }
+
+  const assetTypes = [...new Set(eligibleInScopeAssets.map((a) => a.type))];
   const assetCountByType: Record<string, number> = {};
-  for (const a of inScopeAssets) {
+  for (const a of eligibleInScopeAssets) {
     assetCountByType[a.type] = (assetCountByType[a.type] || 0) + 1;
   }
 
   return {
     assetTypes,
     assetCountByType,
-    inScopeAssets: inScopeAssets.map((a) => ({
+    inScopeAssets: eligibleInScopeAssets.map((a) => ({
       id: a.id,
       name: a.name,
       target: a.target,
@@ -253,8 +286,8 @@ export async function createOrchestratedPlan(
     throw new Error("Asset group not found or not accessible");
   }
 
-  // Analyze asset types
-  const assetTypeAnalysis = await analyzeAssetTypes(companyId, groupId);
+  // Analyze asset types — enforce program-level eligibility on group assets
+  const assetTypeAnalysis = await analyzeAssetTypes(companyId, groupId, programId);
 
   // Select playbooks
   const playbookSelections = await selectPlaybooks(
@@ -291,6 +324,7 @@ export async function createOrchestratedPlan(
     companyId,
     groupId,
     objective: objective || `Security assessment of program "${program.name}" for asset group "${group.name}"`,
+    programId,
   };
 
   // Use the existing createAssessmentPlan from planner
@@ -328,7 +362,7 @@ export async function createOrchestratedPlan(
   const planId = await saveAssessmentPlan(companyId, plan, createdById);
 
   // Create ProgramAssessment linking the plan to the program
-  const scopeFingerprint = computeProgramScopeFingerprint(program);
+  const scopeFingerprint = computeProgramScopeFingerprint(program, groupId);
   await db.programAssessment.create({
     data: {
       programId,
@@ -543,7 +577,7 @@ export async function requestOrchestratedApproval(
   if (!plan) throw new Error("Assessment plan not found");
 
   // Compute scope fingerprint based on program scope
-  const scopeFingerprint = computeProgramScopeFingerprint(program);
+  const scopeFingerprint = computeProgramScopeFingerprint(program, plan.assetGroupId);
 
   const result = await requestPlanApproval({
     planId,

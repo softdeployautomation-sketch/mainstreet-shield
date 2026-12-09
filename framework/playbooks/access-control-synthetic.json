@@ -1,0 +1,47 @@
+{
+  "playbook_id": "access-control-synthetic-001",
+  "name": "Access-Control Boundary Verification — Synthetic Fixture",
+  "version": "1.0.0",
+  "category": "access_control",
+  "description": "Educational synthetic playbook demonstrating access-control boundary verification using locally-owned fixtures. No live targets are contacted.",
+  "executionMode": "synthetic",
+  "applicable_asset_types": ["web", "api"],
+  "preconditions": ["synthetic_resource_available", "synthetic_role_pair_available"],
+  "scope_requirements": ["all_targets_must_be_synthetic_fixtures"],
+  "assessment_objectives": [
+    "Verify that synthetic role A cannot access synthetic resources owned by synthetic role B",
+    "Confirm that synthetic access-control boundaries are enforced in test data"
+  ],
+  "assessment_stages": [
+    {
+      "stage_id": "ac-synthetic-stage-1",
+      "name": "Synthetic role and resource setup",
+      "objective": "Create synthetic roles and resources with defined ownership",
+      "modules": ["synthetic_role_setup"],
+      "expected_evidence": ["synthetic_role_a_created", "synthetic_role_b_created", "synthetic_resource_a_id", "synthetic_resource_b_id"]
+    },
+    {
+      "stage_id": "ac-synthetic-stage-2",
+      "name": "Cross-role access attempt",
+      "objective": "Attempt to access Resource B as Role A in synthetic data",
+      "modules": ["synthetic_access_check"],
+      "expected_evidence": ["access_attempt_logged", "access_denied_or_allowed_result", "authorization_decision_reason"]
+    },
+    {
+      "stage_id": "ac-synthetic-stage-3",
+      "name": "Synthetic cleanup",
+      "objective": "Remove all synthetic roles and resources",
+      "modules": ["synthetic_cleanup"],
+      "expected_evidence": ["cleanup_complete", "roles_and_resources_removed"]
+    }
+  ],
+  "applicable_modules": ["synthetic_role_setup", "synthetic_access_check", "synthetic_cleanup"],
+  "expected_evidence": ["synthetic_role_a_created", "access_denied_or_allowed_result", "cleanup_complete"],
+  "success_criteria": ["no_live_targets_contacted", "all_fixtures_removed_after_execution", "authorization_decision_recorded"],
+  "completion_criteria": ["all_stages_completed", "cleanup_verified"],
+  "known_limitations": ["synthetic only — does not test live access-control systems", "fixtures are locally owned and ephemeral"],
+  "remediation_expectations": ["if synthetic access check reveals a boundary violation in test data, record as synthetic finding only"],
+  "reporting_expectations": ["report must be labeled SYNTHETIC TEST REPORT", "must not be submitted to HackerOne or any bug bounty platform"],
+  "source_module": "mainstreet-shield synthetic infrastructure",
+  "source_module_version": "1.0.0"
+}

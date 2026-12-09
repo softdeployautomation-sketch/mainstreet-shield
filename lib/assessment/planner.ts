@@ -13,6 +13,7 @@ import {
   recordAssetObservation,
   linkAssessmentMemory,
 } from "./memory";
+import { validateProgramScope } from "./program";
 
 export interface AssetGroupContext {
   groupId: string;
@@ -78,10 +79,12 @@ interface PlanInput {
   companyId: string;
   groupId: string;
   objective?: string;
+  /** Optional program ID for program-level scope enforcement. */
+  programId?: string;
 }
 
 export async function createAssessmentPlan(input: PlanInput): Promise<AssessmentPlan> {
-  const { companyId, groupId, objective } = input;
+  const { companyId, groupId, objective, programId } = input;
 
   const group = await db.companyAssetGroup.findUnique({
     where: { id: groupId },
@@ -98,8 +101,42 @@ export async function createAssessmentPlan(input: PlanInput): Promise<Assessment
     throw new Error("Forbidden: asset group belongs to a different company");
   }
 
-  const assetTypes = [...new Set(group.assets.map((a) => a.type))];
-  const inScopeAssets = group.assets.filter((a) => a.inScope);
+  // Phase 5G-2A: if a programId is provided, enforce program-level scope.
+  // Asset-group inScope=true never overrides program-level ineligibility.
+  let eligibleInScopeAssets = group.assets.filter((a) => a.inScope);
+  if (programId) {
+    // Validate group-program relationship
+    if (group.programId && group.programId !== programId) {
+      throw new Error(
+        `Asset group "${groupId}" is not associated with program "${programId}" (group.programId=${group.programId})`
+      );
+    }
+
+    // Need to load the program — import dynamically to avoid circular dependency
+    const { getProgram } = await import("./program");
+    const program = await getProgram(programId, companyId);
+    if (!program) {
+      throw new Error(`Program not found: ${programId}`);
+    }
+
+    const validation = validateProgramScope(
+      program,
+      eligibleInScopeAssets.map((a) => ({ target: a.target, type: a.type }))
+    );
+    if (!validation.allEligible) {
+      const rejectedTargets = validation.rejected.map((r) => r.target).join(", ");
+      throw new Error(
+        `Asset group "${groupId}" contains assets not eligible for program "${programId}": ${rejectedTargets}. ` +
+          `Rejections: ${validation.rejected.map((r) => `${r.target}: ${r.reason}`).join("; ")}`
+      );
+    }
+    eligibleInScopeAssets = group.assets.filter((a) =>
+      a.inScope && validation.eligible.some((r) => r.target === a.target)
+    );
+  }
+
+  const assetTypes = [...new Set(eligibleInScopeAssets.map((a) => a.type))];
+  const inScopeAssets = eligibleInScopeAssets;
   const outOfScopeAssets = group.assets.filter((a) => !a.inScope);
 
   const scopeRestrictions: string[] = [];

@@ -1,10 +1,12 @@
 import crypto from "crypto";
 import { db } from "@/lib/db";
+import { computeProgramScopeFingerprint, getProgram } from "./program";
 
 export interface ScopeFingerprintInput {
   assetGroupId: string;
   scopeIncluded: string[];
   scopeExcluded: string[];
+  scopeRestricted?: string[];
   selectedPlaybookIds: string[];
   relevantModules: string[];
   assessmentObjective: string;
@@ -39,6 +41,7 @@ export function computeScopeFingerprint(input: ScopeFingerprintInput): string {
     assetGroupId: input.assetGroupId,
     scopeIncluded: input.scopeIncluded.sort(),
     scopeExcluded: input.scopeExcluded.sort(),
+    scopeRestricted: (input.scopeRestricted ?? []).sort(),
     selectedPlaybookIds: input.selectedPlaybookIds.sort(),
     relevantModules: input.relevantModules.sort(),
     assessmentObjective: input.assessmentObjective,
@@ -118,6 +121,26 @@ export async function requestPlanApproval(input: ApprovalRequest) {
       expiresAt,
     },
   });
+
+  // Store the scope fingerprint on the plan data so verifyPlanApproval can
+  // detect program scope changes after approval.
+  const workflow2 = await db.workflow.findFirst({
+    where: { id: workflowId, companyId, name: { startsWith: "assessment_plan_" } },
+  });
+  if (workflow2) {
+    const planData2 = workflow2.agentPrompt ? JSON.parse(workflow2.agentPrompt) : null;
+    if (planData2) {
+      await db.workflow.update({
+        where: { id: workflowId, companyId },
+        data: {
+          agentPrompt: JSON.stringify({
+            ...planData2,
+            approvalScopeFingerprint: scopeFingerprint,
+          }),
+        },
+      });
+    }
+  }
 
   // Determine intended reviewers: a specific reviewer or all eligible approvers.
   let reviewers: { id: string; email: string; role: string }[];
@@ -245,14 +268,32 @@ export async function decidePlanApproval(
   }
 
   if (decision === "approve") {
+    // Recompute fingerprint from plan data (original Phase 4C behavior) so
+    // verifyPlanApproval can verify plan-level internal consistency.
     const scopeFingerprint = computeScopeFingerprint({
       assetGroupId: planData.assetGroupId,
       scopeIncluded: planData.scope.included,
       scopeExcluded: planData.scope.excluded,
+      scopeRestricted: planData.scope?.restricted ?? [],
       selectedPlaybookIds: planData.selectedPlaybooks.map((p: any) => p.playbookId),
       relevantModules: planData.relevantModules,
       assessmentObjective: planData.assessmentObjective,
     });
+
+    // Also compute and store the program-level fingerprint if this plan is
+    // linked to a program, so verifyPlanApproval can detect program scope
+    // changes after approval (Phase 5A/5B).
+    let programScopeFingerprint: string | null = null;
+    const pa = await db.programAssessment.findFirst({ where: { planId: approvalToken.workflowId } });
+    if (pa) {
+      const program = await getProgram(pa.programId, companyId);
+      if (program) {
+        programScopeFingerprint = computeProgramScopeFingerprint(
+          program,
+          planData.assetGroupId
+        );
+      }
+    }
 
     await db.workflow.update({
       where: { id: approvalToken.workflowId, companyId },
@@ -264,6 +305,7 @@ export async function decidePlanApproval(
           approvedBy: reviewerId,
           approvedAt: new Date().toISOString(),
           approvalScopeFingerprint: scopeFingerprint,
+          programScopeFingerprint,
           approvalTokenId: approvalToken.id,
           approvalComments: comments ?? null,
         }),
@@ -391,6 +433,33 @@ export async function verifyPlanApproval(planId: string, companyId: string): Pro
     return { approved: false, reason: "Self-approval detected — approval invalid" };
   }
 
+  // Program-level fingerprint check: if the plan is linked to a program via
+  // ProgramAssessment and a programScopeFingerprint was stored at approval
+  // time, verify the program's current scope fingerprint matches. This
+  // detects program scope changes (eligible/excluded/restricted assets)
+  // that invalidate approval.
+  const programAssessment = await db.programAssessment.findFirst({
+    where: { planId },
+  });
+  if (programAssessment && planData.programScopeFingerprint) {
+    const program = await getProgram(programAssessment.programId, companyId);
+    if (program) {
+      const programFingerprint = computeProgramScopeFingerprint(
+      program,
+      planData.assetGroupId
+    );
+      if (programFingerprint !== planData.programScopeFingerprint) {
+        return {
+          approved: false,
+          reason: "Program scope has changed since approval — re-approval required",
+        };
+      }
+    }
+  }
+
+  // Plan-level fingerprint check: verifies the plan's stored scope data
+  // matches the fingerprint computed at approval time. This catches direct
+  // tampering with plan scope/playbooks/modules/objective.
   const currentFingerprint = computeScopeFingerprint({
     assetGroupId: planData.assetGroupId,
     scopeIncluded: planData.scope.included,
@@ -407,12 +476,120 @@ export async function verifyPlanApproval(planId: string, companyId: string): Pro
     };
   }
 
+  // Independently verify current program eligibility — a valid historical
+  // fingerprint does NOT substitute for current scope validation.
+  try {
+    const scopeValid = await assertPlanScopeValid(planId, companyId);
+    if (!scopeValid.valid) {
+      return {
+        approved: false,
+        reason: `Plan scope validation failed: ${scopeValid.rejected
+          .map((r) => `${r.target}: ${r.reason}`)
+          .join("; ")}`,
+      };
+    }
+  } catch (err) {
+    return {
+      approved: false,
+        reason: `Plan scope validation error: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
   return {
     approved: true,
     scopeFingerprint: planData.approvalScopeFingerprint,
     approvedBy: planData.approvedBy,
     approvedAt: planData.approvedAt,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Program-scope validation boundary for approval (Phase 5G-2A.2)
+// ---------------------------------------------------------------------------
+
+export interface PlanScopeValidationResult {
+  valid: boolean;
+  rejected: Array<{
+    target: string;
+    classification: string;
+    reason: string;
+  }>;
+}
+
+/**
+ * Independently verifies that every asset in a plan's scope is currently
+ * eligible under the program's scope, regardless of historical fingerprints.
+ * Fail closed: any ineligible asset causes rejection. A valid historical
+ * fingerprint does NOT substitute for current eligibility.
+ */
+export async function assertPlanScopeValid(
+  planId: string,
+  companyId: string
+): Promise<PlanScopeValidationResult> {
+  const workflow = await db.workflow.findFirst({
+    where: {
+      id: planId,
+      companyId,
+      name: { startsWith: "assessment_plan_" },
+    },
+  });
+
+  if (!workflow) {
+    throw new Error("Plan not found");
+  }
+
+  const planData = workflow.agentPrompt ? JSON.parse(workflow.agentPrompt) : null;
+  if (!planData) {
+    throw new Error("Plan data not found");
+  }
+
+  const programId = planData.programId;
+  if (!programId) {
+    throw new Error("Plan has no associated program — cannot validate scope");
+  }
+
+  // Load program (dynamic import to avoid circular dependency with program.ts)
+  const { getProgram } = await import("./program");
+  const program = await getProgram(programId, companyId);
+  if (!program) {
+    throw new Error(`Program not found: ${programId}`);
+  }
+
+  // Verify program/asset-group relationship
+  const group = await db.companyAssetGroup.findUnique({
+    where: { id: planData.assetGroupId },
+  });
+  if (!group) {
+    throw new Error(`Asset group not found: ${planData.assetGroupId}`);
+  }
+  if (group.programId && group.programId !== programId) {
+    throw new Error(
+      `Asset group "${planData.assetGroupId}" is not associated with program "${programId}" (group.programId=${group.programId})`
+    );
+  }
+
+  // Validate every included asset against current program scope
+  const includedTargets = (planData.scope?.included ?? []).map(
+    (target: string) => ({ target, type: null })
+  );
+
+  const { validateAssetsForAssessment } = await import("./program");
+  const results = validateAssetsForAssessment(program, includedTargets);
+
+  const rejected = results.filter((r) => !r.eligible);
+
+  if (rejected.length > 0) {
+    return {
+      valid: false,
+      rejected: rejected.map((r) => ({
+        target: r.target,
+        classification: r.classification,
+        reason: r.reason ?? "Asset is not eligible",
+      })),
+    };
+  }
+
+  return { valid: true, rejected: [] };
 }
 // ---------------------------------------------------------------------------
 // Execution boundary enforcement: assert that an assessment plan is approved

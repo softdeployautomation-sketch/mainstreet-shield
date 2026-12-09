@@ -1,0 +1,47 @@
+{
+  "playbook_id": "input-validation-synthetic-001",
+  "name": "Input-Validation Behavior — Synthetic Fixture",
+  "version": "1.0.0",
+  "category": "input_validation",
+  "description": "Educational synthetic playbook demonstrating input-validation verification using locally-owned test data. No live targets are contacted.",
+  "executionMode": "synthetic",
+  "applicable_asset_types": ["web", "api"],
+  "preconditions": ["synthetic_input_payload_available", "synthetic_validation_rule_available"],
+  "scope_requirements": ["all_targets_must_be_synthetic_fixtures"],
+  "assessment_objectives": [
+    "Verify that synthetic input payloads are validated against synthetic validation rules",
+    "Confirm that invalid synthetic inputs are rejected by the synthetic validation logic"
+  ],
+  "assessment_stages": [
+    {
+      "stage_id": "iv-synthetic-stage-1",
+      "name": "Synthetic input payload creation",
+      "objective": "Create synthetic valid and invalid input payloads",
+      "modules": ["synthetic_payload_setup"],
+      "expected_evidence": ["valid_payload_created", "invalid_payload_created"]
+    },
+    {
+      "stage_id": "iv-synthetic-stage-2",
+      "name": "Synthetic validation check",
+      "objective": "Validate synthetic payloads against synthetic validation rules",
+      "modules": ["synthetic_validation_check"],
+      "expected_evidence": ["validation_result_valid", "validation_result_invalid", "rejection_reason"]
+    },
+    {
+      "stage_id": "iv-synthetic-stage-3",
+      "name": "Synthetic cleanup",
+      "objective": "Remove all synthetic input payloads and rules",
+      "modules": ["synthetic_cleanup"],
+      "expected_evidence": ["cleanup_complete", "payloads_and_rules_removed"]
+    }
+  ],
+  "applicable_modules": ["synthetic_payload_setup", "synthetic_validation_check", "synthetic_cleanup"],
+  "expected_evidence": ["valid_payload_created", "validation_result_invalid", "cleanup_complete"],
+  "success_criteria": ["no_live_targets_contacted", "all_fixtures_removed_after_execution", "validation_result_recorded"],
+  "completion_criteria": ["all_stages_completed", "cleanup_verified"],
+  "known_limitations": ["synthetic only — does not test live input validation", "fixtures are locally owned and ephemeral"],
+  "remediation_expectations": ["if synthetic validation reveals a boundary issue in test data, record as synthetic finding only"],
+  "reporting_expectations": ["report must be labeled SYNTHETIC TEST REPORT", "must not be submitted to HackerOne or any bug bounty platform"],
+  "source_module": "mainstreet-shield synthetic infrastructure",
+  "source_module_version": "1.0.0"
+}

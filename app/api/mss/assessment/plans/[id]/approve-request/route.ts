@@ -3,6 +3,7 @@ import { getSession, requirePasswordUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { requestPlanApproval, computeScopeFingerprint } from "@/lib/assessment/approval";
 import { getAssessmentPlan } from "@/lib/assessment/planner";
+import { getProgram, validateProgramScope } from "@/lib/assessment/program";
 
 // POST /api/mss/assessment/plans/[id]/approve-request — request human approval for a plan
 export async function POST(
@@ -36,6 +37,60 @@ export async function POST(
     if (plan.status !== "proposed") {
       return NextResponse.json(
         { error: `plan_not_proposed: current status is "${plan.status}"` },
+        { status: 400 }
+      );
+    }
+
+    // Phase 5G-2A.2 Remediation B: validate program scope before issuing an
+    // approval token. Reject any plan containing an ineligible asset.
+    const programId = (plan as any).programId;
+    if (!programId) {
+      return NextResponse.json(
+        { error: "plan_has_no_program: cannot validate scope without a program association" },
+        { status: 400 }
+      );
+    }
+
+    const program = await getProgram(programId, company.id);
+    if (!program) {
+      return NextResponse.json(
+        { error: `program_not_found: ${programId}` },
+        { status: 404 }
+      );
+    }
+
+    // Verify program/asset-group relationship
+    const group = await db.companyAssetGroup.findUnique({
+      where: { id: plan.assetGroupId },
+    });
+    if (!group) {
+      return NextResponse.json(
+        { error: `asset_group_not_found: ${plan.assetGroupId}` },
+        { status: 404 }
+      );
+    }
+    if (group.programId && group.programId !== programId) {
+      return NextResponse.json(
+        {
+          error: `asset_group_program_mismatch: asset group "${plan.assetGroupId}" is not associated with program "${programId}"`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Validate every included asset against current program scope
+    const scopeValidation = validateProgramScope(
+      program,
+      plan.scope.included.map((target: string) => ({ target, type: null }))
+    );
+    if (!scopeValidation.allEligible) {
+      const rejected = scopeValidation.rejected
+        .map((r) => `${r.target}: ${r.reason}`)
+        .join("; ");
+      return NextResponse.json(
+        {
+          error: `plan_scope_invalid: ${rejected}`,
+        },
         { status: 400 }
       );
     }

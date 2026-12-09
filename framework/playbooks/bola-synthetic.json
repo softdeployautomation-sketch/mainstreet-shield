@@ -1,0 +1,47 @@
+{
+  "playbook_id": "bola-synthetic-001",
+  "name": "Broken Object Level Authorization — Synthetic Fixture",
+  "version": "1.0.0",
+  "category": "access_control",
+  "description": "Educational synthetic playbook demonstrating BOLA detection using locally-owned fixtures. No live targets are contacted.",
+  "executionMode": "synthetic",
+  "applicable_asset_types": ["web", "api"],
+  "preconditions": ["synthetic_fixture_available", "synthetic_user_pair_available"],
+  "scope_requirements": ["all_targets_must_be_synthetic_fixtures"],
+  "assessment_objectives": [
+    "Verify that synthetic fixture B does not expose data belonging to synthetic fixture A when accessed by user B",
+    "Confirm that object-level authorization boundaries are enforced in synthetic test data"
+  ],
+  "assessment_stages": [
+    {
+      "stage_id": "bola-synthetic-stage-1",
+      "name": "Synthetic BOLA fixture setup",
+      "objective": "Create two isolated synthetic users with owned objects",
+      "modules": ["synthetic_fixture_setup"],
+      "expected_evidence": ["fixture_user_a_created", "fixture_user_b_created", "fixture_object_a_id", "fixture_object_b_id"]
+    },
+    {
+      "stage_id": "bola-synthetic-stage-2",
+      "name": "Cross-object access attempt",
+      "objective": "Attempt to access User A's object as User B in synthetic data",
+      "modules": ["synthetic_access_check"],
+      "expected_evidence": ["access_attempt_logged", "access_denied_or_allowed_result", "authorization_decision_reason"]
+    },
+    {
+      "stage_id": "bola-synthetic-stage-3",
+      "name": "Synthetic cleanup",
+      "objective": "Remove all synthetic fixtures and reset state",
+      "modules": ["synthetic_cleanup"],
+      "expected_evidence": ["cleanup_complete", "fixtures_removed"]
+    }
+  ],
+  "applicable_modules": ["synthetic_fixture_setup", "synthetic_access_check", "synthetic_cleanup"],
+  "expected_evidence": ["fixture_user_a_created", "fixture_user_b_created", "access_denied_or_allowed_result", "cleanup_complete"],
+  "success_criteria": ["no_live_targets_contacted", "all_fixtures_removed_after_execution", "authorization_decision_recorded"],
+  "completion_criteria": ["all_stages_completed", "cleanup_verified"],
+  "known_limitations": ["synthetic only — does not test live third-party systems", "fixtures are locally owned and ephemeral"],
+  "remediation_expectations": ["if synthetic access check reveals a boundary violation in test data, record as synthetic finding only"],
+  "reporting_expectations": ["report must be labeled SYNTHETIC TEST REPORT", "must not be submitted to HackerOne or any bug bounty platform"],
+  "source_module": "mainstreet-shield synthetic infrastructure",
+  "source_module_version": "1.0.0"
+}
