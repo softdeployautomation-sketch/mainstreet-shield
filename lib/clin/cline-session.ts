@@ -16,6 +16,8 @@ import {
 import type { AgentTool } from "@cline/shared";
 
 import { getClineOAuthToken, getValidClineOAuthToken, clearClineAuthSession } from "@/lib/clin/token-store";
+import { _sessionOwner } from "@/lib/clin/session-owner";
+import { resetClineSessionOwner } from "@/lib/clin/session-owner";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
@@ -136,6 +138,7 @@ export function resetCline(): void {
     }
   }
   _sessionUnsub.clear();
+  resetClineSessionOwner();
   _cline = null;
   _clineReady = false;
 }
@@ -423,6 +426,11 @@ function translateCoreEvent(event: CoreSessionEvent): ClineStreamEvent | null {
 // Chain turns per session id so the second waits for the first to finish.
 // ---------------------------------------------------------------------------
 const _sessionTurnChains = new Map<string, Promise<void>>();
+
+// _sessionOwner is imported from session-owner.ts and re-exported below for
+// regression testing. It tracks which user owns each ClineCore session.
+
+export { _sessionOwner } from "@/lib/clin/session-owner";
 
 export function withClineSessionLock<T>(
   sessionId: string,
@@ -4536,6 +4544,7 @@ export async function startClineSession(
 
   const core = await getCline();
   const sessionId = input.sessionId ?? randomUUID();
+  _sessionOwner.set(sessionId, input.userId);
   const cwd = join(process.cwd(), `mss-agent-sessions/${sessionId}`);
   mkdirSync(cwd, { recursive: true });
 
@@ -4833,6 +4842,12 @@ export async function sendClineMessage(
   setTurnHandler(input.sessionId, turnHandler);
 
   try {
+    // Credential identity / session ownership check before core.send().
+    // Prevents User B from sending into User A's ClineCore session.
+    const owner = _sessionOwner.get(input.sessionId);
+    if (owner && owner !== input.userId) {
+      throw new Error("session_cross_user_attachment");
+    }
     await core.send({
       sessionId: input.sessionId,
       prompt: input.prompt,

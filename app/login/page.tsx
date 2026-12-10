@@ -61,7 +61,7 @@ export default async function LoginPage({
 
           <p className="mt-6 text-xs font-mono text-fg-muted text-center">
             Don't have an account?{" "}
-            <Link href="/signup" className="text-brand-600 hover:text-brand-500 underline">
+            <Link href="/apply" className="text-brand-600 hover:text-brand-500 underline dark:text-brand-400">
               Apply for access
             </Link>
           </p>

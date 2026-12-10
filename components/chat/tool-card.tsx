@@ -12,19 +12,57 @@ interface ToolCardProps {
   defaultOpen?: boolean;
 }
 
-export function ToolCard({ toolName, input, output, isError, defaultOpen = false }: ToolCardProps) {
+// Cap what we render for very large tool payloads (some outputs are megabytes).
+const MAX_RENDER_CHARS = 30_000;
+
+interface RenderedValue {
+  text: string;
+  truncated: boolean;
+}
+
+function renderValue(data: unknown): RenderedValue {
+  if (data === undefined || data === null) {
+    return { text: "—", truncated: false };
+  }
+  let text: string;
+  try {
+    text = JSON.stringify(data, null, 2);
+  } catch {
+    text = String(data ?? "");
+  }
+  if (text.length > MAX_RENDER_CHARS) {
+    const removed = text.length - MAX_RENDER_CHARS;
+    return {
+      text: `${text.slice(0, MAX_RENDER_CHARS)}\n… [truncated ${removed.toLocaleString()} characters]`,
+      truncated: true,
+    };
+  }
+  return { text, truncated: false };
+}
+
+export const ToolCard = React.memo(function ToolCard({
+  toolName,
+  input,
+  output,
+  isError,
+  defaultOpen = false,
+}: ToolCardProps) {
   const [open, setOpen] = React.useState(defaultOpen);
 
-  const jsonSummary = (data: unknown): string => {
-    try {
-      return JSON.stringify(data, null, 2);
-    } catch {
-      return String(data ?? "");
-    }
-  };
+  // Only stringify (and cap) while the card is open. Collapsed cards do no
+  // work even when the tool output is very large.
+  const arg = React.useMemo(
+    () => (open ? renderValue(input) : null),
+    [open, input],
+  );
+  const outputView = React.useMemo(
+    () => (open ? renderValue(output) : null),
+    [open, output],
+  );
 
-  const argText = input ? jsonSummary(input) : "—";
-  const outputText = output ? jsonSummary(output) : "—";
+  const argText = arg?.text ?? "";
+  const outputText = outputView?.text ?? "";
+  const truncated = Boolean(arg?.truncated || outputView?.truncated);
 
   return (
     <div className="rounded border border-border bg-bg-elevated my-3 overflow-hidden">
@@ -69,6 +107,11 @@ export function ToolCard({ toolName, input, output, isError, defaultOpen = false
               </pre>
             </div>
           </div>
+          {truncated && (
+            <div className="text-[10px] font-mono text-fg-muted">
+              Output truncated for display. Copy includes only the shown text.
+            </div>
+          )}
           <div className="flex justify-end">
             <Button
               size="sm"
@@ -86,4 +129,4 @@ export function ToolCard({ toolName, input, output, isError, defaultOpen = false
       )}
     </div>
   );
-}
+});

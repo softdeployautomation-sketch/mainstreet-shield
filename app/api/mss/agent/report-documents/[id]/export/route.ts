@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { exportReportDocumentToXlsx } from "@/lib/reports/excel-export";
 
 function csvCell(value: string): string {
   const needsQuotes = /[",\r\n]/.test(value);
@@ -68,13 +69,32 @@ export async function GET(
   }
 
   const format =
-    new URL(req.url).searchParams.get("format") === "doc" ? "doc" : "csv";
+    new URL(req.url).searchParams.get("format") === "doc"
+      ? "doc"
+      : new URL(req.url).searchParams.get("format") === "xlsx"
+        ? "xlsx"
+        : "csv";
 
   const groupName = doc.group.name ?? "—";
   const versions = splitVersions(doc.content);
   const createdAt = new Date(doc.createdAt);
   const updatedAt = new Date(doc.updatedAt);
   const baseName = `${safeBaseName(doc.title)}-v${doc.version}`;
+
+  if (format === "xlsx") {
+    const { buffer, fileName, mimeType } =
+      await exportReportDocumentToXlsx({ documentId: id });
+
+    const bytes = new Uint8Array(buffer);
+    return new NextResponse(new Blob([bytes]), {
+      status: 200,
+      headers: {
+        "Content-Type": mimeType,
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
 
   if (format === "doc") {
     const versionHtml = versions

@@ -9,9 +9,15 @@ interface TopBarProps {
   user: { email: string; name: string | null; tier: string; role: string } | null;
   mobileOpen: boolean;
   onToggleMenu: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
-export function TopBar({ user, mobileOpen, onToggleMenu }: TopBarProps) {
+export function TopBar({
+  user,
+  mobileOpen,
+  onToggleMenu,
+  onMenuOpenChange,
+}: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-bg/80 backdrop-blur">
       <div className="flex items-center justify-between px-4 py-3">
@@ -33,7 +39,7 @@ export function TopBar({ user, mobileOpen, onToggleMenu }: TopBarProps) {
             </Badge>
           )}
           <ThemeToggle />
-          <UserMenu user={user} />
+          <UserMenu user={user} onOpenChange={onMenuOpenChange} />
         </div>
       </div>
     </header>

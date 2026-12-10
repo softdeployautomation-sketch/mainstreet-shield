@@ -90,6 +90,13 @@ export default async function ReportDetailPage({
             >
               Download DOC
             </a>
+            <a
+              href={`/api/mss/agent/report-documents/${doc.id}/export?format=xlsx`}
+              download
+              className="font-mono text-xs bg-brand-600 hover:bg-brand-500 text-white px-3 py-1.5 rounded"
+            >
+              Download XLSX
+            </a>
             <Link
               href="/dashboard/assets"
               className="font-mono text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400"

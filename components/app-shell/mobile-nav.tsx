@@ -31,11 +31,16 @@ export function MobileNav({ user, open, onClose }: MobileNavProps) {
   React.useEffect(() => {
     if (!open) return;
     panelRef.current?.focus();
+    // Scroll lock: prevent body scroll behind the open drawer
+    document.body.style.overflow = "hidden";
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = "";
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -95,9 +100,9 @@ export function MobileNav({ user, open, onClose }: MobileNavProps) {
                   }}
                   aria-current={active ? "page" : undefined}
                   aria-disabled={blocked || undefined}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm font-mono transition-opacity duration-150 ${
+                  className={`pressable flex items-center gap-3 rounded-md px-3 py-2 text-sm font-mono ${
                     active
-                      ? "bg-brand-500/10 text-brand-500 border border-brand-500/20"
+                      ? "mss-nav-active bg-brand-500/10 text-brand-600 dark:text-brand-300 border border-brand-500/25"
                       : blocked
                         ? "text-fg-muted/50 cursor-not-allowed"
                         : "text-fg-muted hover:text-fg hover:bg-surface-hover"
@@ -106,7 +111,7 @@ export function MobileNav({ user, open, onClose }: MobileNavProps) {
                   <Icon className="w-4 h-4" aria-hidden="true" />
                   {item.label}
                   {item.badge && (
-                    <span className="ml-2 text-xs font-mono bg-surface/20 rounded px-1.5 py-0.5">
+                    <span className="ml-auto shrink-0 rounded border border-brand-500/25 bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-mono text-brand-700 dark:text-brand-300">
                       {item.badge}
                     </span>
                   )}

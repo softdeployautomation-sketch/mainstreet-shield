@@ -1,6 +1,9 @@
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
+
+export const dynamic = "force-dynamic";
 
 // GET /api/mss/workflows — List workflows
 export async function GET(req: Request) {
@@ -145,6 +148,7 @@ export async function POST(req: Request) {
       }
     }
 
+    revalidateDashboardData();
     return NextResponse.json(workflow, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });
@@ -194,6 +198,7 @@ export async function PUT(req: Request) {
       },
     });
 
+    revalidateDashboardData();
     return NextResponse.json(updatedWorkflow);
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });
@@ -238,6 +243,7 @@ export async function DELETE(req: Request) {
       where: { id },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });

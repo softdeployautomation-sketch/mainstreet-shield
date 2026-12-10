@@ -53,9 +53,9 @@ function formatDateTime(value: string | null | undefined): string {
 }
 
 function runDotClass(status: string): string {
-  if (status === "completed") return "bg-emerald-500";
-  if (status === "failed") return "bg-rose-500";
-  if (status === "needs_human") return "bg-amber-500";
+  if (status === "completed") return "bg-severity-low";
+  if (status === "failed") return "bg-severity-critical";
+  if (status === "needs_human") return "bg-severity-medium";
   return "bg-fg-muted";
 }
 
@@ -203,7 +203,7 @@ export default function WorkflowDetailPage() {
   if (!workflow) {
     return (
       <section className="py-8">
-        <p className="text-sm text-rose-400">{error || "Workflow not found"}</p>
+        <p className="text-sm text-fg-muted">{error || "Workflow not found"}</p>
         <Link
           href="/dashboard/workflows"
           className="text-xs font-mono text-brand-600 hover:text-brand-400"
@@ -235,7 +235,7 @@ export default function WorkflowDetailPage() {
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+          className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
         >
           Edit
         </button>
@@ -263,8 +263,8 @@ export default function WorkflowDetailPage() {
                 <span
                   className={
                     trigger.enabled
-                      ? "mt-1.5 h-2 w-2 flex-shrink-0 rounded-full bg-emerald-500"
-                      : "mt-1.5 h-2 w-2 flex-shrink-0 rounded-full bg-rose-500"
+                      ? "mt-1.5 h-2 w-2 flex-shrink-0 rounded-full bg-severity-low"
+                      : "mt-1.5 h-2 w-2 flex-shrink-0 rounded-full bg-severity-critical"
                   }
                 />
                 <div className="min-w-0 flex-1 space-y-1">
@@ -499,7 +499,7 @@ export default function WorkflowDetailPage() {
                 <button
                   type="button"
                   onClick={() => handleRemoveStep(i)}
-                  className="rounded border border-rose-500/40 bg-bg-elevated px-2 py-1.5 text-[10px] font-mono text-rose-400 hover:bg-rose-900/20"
+                  className="rounded border border-severity-critical/40 bg-bg-elevated px-2 py-1.5 text-[10px] font-mono text-severity-critical hover:bg-severity-critical/20"
                 >
                   Remove
                 </button>
@@ -526,7 +526,7 @@ export default function WorkflowDetailPage() {
         </button>
       </div>
       {error ? (
-        <div className="rounded border border-rose-500/30 bg-rose-900/20 p-3 text-sm text-rose-400">
+        <div className="rounded border border-severity-critical/30 bg-severity-critical/10 p-3 text-sm text-severity-critical">
           {error}
         </div>
       ) : null}

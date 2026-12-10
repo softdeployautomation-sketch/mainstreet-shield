@@ -178,7 +178,7 @@ interface MarkdownProps {
   content: string;
 }
 
-export function ChatMarkdown({ content }: MarkdownProps) {
+export const ChatMarkdown = React.memo(function ChatMarkdown({ content }: MarkdownProps) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -188,4 +188,4 @@ export function ChatMarkdown({ content }: MarkdownProps) {
       {content}
     </ReactMarkdown>
   );
-}
+});

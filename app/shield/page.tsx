@@ -2,7 +2,6 @@ import { redirect } from "next/navigation";
 import { getSession, requirePasswordUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ShieldVmPanel } from "@/components/shield-vm-panel";
-import { AgentChat } from "@/components/agent-chat";
 import { WorkflowBuilder } from "@/components/workflow-builder";
 import { DescribeWorkflowForm } from "@/components/describe-workflow-form";
 
@@ -83,10 +82,6 @@ export default async function ShieldPage() {
                 </div>
 
                 <div className="rounded border border-border bg-bg-elevated p-4">
-                  <AgentChat />
-                </div>
-
-                <div className="mt-6 rounded border border-border bg-bg-elevated p-4">
                   <WorkflowBuilder />
                 </div>
 

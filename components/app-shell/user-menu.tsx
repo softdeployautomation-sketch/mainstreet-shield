@@ -7,8 +7,20 @@ import { Menu, Settings, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-export function UserMenu({ user }: { user: { email: string; name: string | null; tier: string; role: string } | null }) {
+interface UserMenuProps {
+  user: { email: string; name: string | null; tier: string; role: string } | null;
+  onOpenChange?: (open: boolean) => void;
+}
+
+export function UserMenu({
+  user,
+  onOpenChange,
+}: UserMenuProps) {
   const [open, setOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
   const pathname = usePathname();
 
   React.useEffect(() => {

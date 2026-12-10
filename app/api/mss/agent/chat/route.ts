@@ -10,8 +10,25 @@ import {
   withClineSessionLock,
 } from "@/lib/clin/cline-session";
 
+// Attachment limits (must match client-side constants in agent-chat.tsx).
+const MAX_ATTACHMENTS = 5;
+const MAX_FILE_SIZE_MB = 10;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_TOTAL_SIZE_MB = 25;
+const MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024;
+const ALLOWED_MIME = [
+  /^image\/(jpeg|png|gif|webp|svg\+xml)$/,
+  /^application\/pdf$/,
+  /^text\/(plain|markdown|css|html|javascript|json)$/,
+  /^application\/(json|javascript)$/,
+];
+
+function mimeAllowed(type: string): boolean {
+  return ALLOWED_MIME.some((re) => re.test(type));
+}
+
 const chatSchema = z.object({
-  message: z.string().min(1),
+  message: z.string().optional(),
   sessionId: z.string().nullable().optional(),
   modelId: z.string().optional(),
   userImages: z.array(z.string()).optional(),
@@ -29,6 +46,15 @@ async function trackSession(
   title: string,
 ): Promise<void> {
   try {
+    const existing = await db.mssAgentSession.findUnique({
+      where: { id: sessionId },
+      select: { userId: true },
+    });
+    // Reject cross-user session attachment: a client-supplied sessionId that
+    // belongs to a different user must not be upserted or used.
+    if (existing && existing.userId !== userId) {
+      throw new Error("session_owned_by_another_user");
+    }
     await db.mssAgentSession.upsert({
       where: { id: sessionId },
       update: { status: "active" },
@@ -39,7 +65,10 @@ async function trackSession(
         title: title ? title.slice(0, 60) : undefined,
       },
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === "session_owned_by_another_user") {
+      throw err;
+    }
     // Session tracking failure must not block a chat turn.
   }
 }
@@ -67,12 +96,65 @@ export async function POST(req: Request) {
   }
 
   const { message, sessionId, modelId, userImages, userFiles } = parsed.data;
+  const messageText = message ?? "";
   const wantSSE = req.headers.get("accept")?.includes("text/event-stream");
+
+  // ── attachment validation (defense-in-depth; client validates too) ───────
+  const images = userImages ?? [];
+  const files = userFiles ?? [];
+  const attachments = [...images, ...files];
+  if ((!messageText || messageText.trim() === "") && attachments.length === 0) {
+    return NextResponse.json(
+      { error: "Message or attachment required" },
+      { status: 400 },
+    );
+  }
+  if (attachments.length > MAX_ATTACHMENTS) {
+    return NextResponse.json(
+      { error: `Maximum ${MAX_ATTACHMENTS} attachments per message` },
+      { status: 400 },
+    );
+  }
+  let totalSizeBytes = 0;
+  for (const dataUrl of attachments) {
+    const mime = dataUrl.match(/^data:([^;]+)/)?.[1];
+    if (mime && !mimeAllowed(mime)) {
+      return NextResponse.json(
+        { error: `Unsupported attachment type: ${mime}` },
+        { status: 400 },
+      );
+    }
+    // Estimate size from base64 data URL (roughly 3/4 of the base64 string).
+    const b64 = dataUrl.split(",")[1] ?? "";
+    totalSizeBytes += Math.floor((b64.length * 3) / 4);
+    if (totalSizeBytes > MAX_TOTAL_SIZE_BYTES) {
+      return NextResponse.json(
+        { error: `Total attachment size exceeds ${MAX_TOTAL_SIZE_MB} MB` },
+        { status: 400 },
+      );
+    }
+    const perFileBytes = Math.floor((b64.length * 3) / 4);
+    if (perFileBytes > MAX_FILE_SIZE_BYTES) {
+      return NextResponse.json(
+        { error: `Attachment exceeds ${MAX_FILE_SIZE_MB} MB per file` },
+        { status: 400 },
+      );
+    }
+  }
 
   // Decide the session id up front (new chats get a server-generated id) so the
   // row exists and can be announced before the long turn starts.
   const effectiveSessionId = sessionId ?? randomUUID();
-  await trackSession(effectiveSessionId, session.userId, message);
+  try {
+    await trackSession(effectiveSessionId, session.userId, messageText);
+  } catch (err) {
+    if (err instanceof Error && err.message === "session_owned_by_another_user") {
+      return NextResponse.json(
+        { error: "session_owned_by_another_user" },
+        { status: 403 },
+      );
+    }
+  }
 
   // ── non-SSE path: existing JSON response (fallback) ─────────────────────
   if (!wantSSE) {
@@ -86,7 +168,7 @@ export async function POST(req: Request) {
           let r = await sendClineMessage({
             sessionId,
             userId: session.userId,
-            prompt: message,
+            prompt: messageText,
             userImages,
             userFiles,
           });
@@ -101,7 +183,7 @@ export async function POST(req: Request) {
           ) {
             r = await startClineSession({
               userId: session.userId,
-              prompt: message,
+              prompt: messageText,
               sessionId,
               modelId,
               userImages,
@@ -113,7 +195,7 @@ export async function POST(req: Request) {
         }
         return startClineSession({
           userId: session.userId,
-          prompt: message,
+          prompt: messageText,
           sessionId: effectiveSessionId,
           modelId,
           userImages,
@@ -202,7 +284,7 @@ export async function POST(req: Request) {
               {
                 sessionId,
                 userId: session.userId,
-                prompt: message,
+                prompt: messageText,
                 userImages,
                 userFiles,
               },
@@ -216,7 +298,7 @@ export async function POST(req: Request) {
               r = await startClineSession(
                 {
                   userId: session.userId,
-                  prompt: message,
+                  prompt: messageText,
                   sessionId,
                   modelId,
                   userImages,
@@ -233,7 +315,7 @@ export async function POST(req: Request) {
               r = await startClineSession(
                 {
                   userId: session.userId,
-                  prompt: message,
+                  prompt: messageText,
                   sessionId,
                   modelId,
                   userImages,
@@ -248,7 +330,7 @@ export async function POST(req: Request) {
           return startClineSession(
             {
               userId: session.userId,
-              prompt: message,
+              prompt: messageText,
               sessionId: effectiveSessionId,
               modelId,
               userImages,

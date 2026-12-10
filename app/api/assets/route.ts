@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
 import { z } from "zod";
 
 const assetSchema = z.object({
@@ -97,6 +98,7 @@ export async function POST(req: Request) {
       data: createData,
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true, asset }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

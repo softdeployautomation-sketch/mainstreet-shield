@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -52,6 +53,7 @@ export async function POST(
 
   await db.companyAsset.delete({ where: { id } });
 
+  revalidateDashboardData();
   return NextResponse.json({ ok: true });
 }
 
@@ -102,6 +104,7 @@ export async function PATCH(
       include: { group: true },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true, asset: updated });
   } catch (err) {
     if (err instanceof z.ZodError) {

@@ -1,6 +1,9 @@
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
+
+export const dynamic = "force-dynamic";
 
 // POST /api/mss/workflows/[id]/run — Manual trigger of a workflow run
 export async function POST(
@@ -85,6 +88,7 @@ export async function POST(
       data: { sessionId: mssSession.id },
     });
 
+    revalidateDashboardData();
     return NextResponse.json(run, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });

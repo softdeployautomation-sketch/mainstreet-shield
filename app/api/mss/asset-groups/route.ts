@@ -2,6 +2,9 @@ import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { companyNotFound } from "@/lib/errors";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
+
+export const dynamic = "force-dynamic";
 
 // GET /api/mss/asset-groups — List asset groups
 export async function GET(req: Request) {
@@ -90,6 +93,7 @@ export async function POST(req: Request) {
       },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true, group, existed: false }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });
@@ -139,6 +143,7 @@ export async function PUT(req: Request) {
       data: { name: name.trim() },
     });
 
+    revalidateDashboardData();
     return NextResponse.json(updatedGroup);
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });
@@ -184,6 +189,7 @@ export async function DELETE(req: Request) {
       where: { id: groupId },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });

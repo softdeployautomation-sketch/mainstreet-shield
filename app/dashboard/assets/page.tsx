@@ -117,19 +117,19 @@ export default async function AssetsPage() {
         <div className="flex gap-2 mb-6">
           <Link
             href="/dashboard/assets"
-            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-zinc-100/50 text-zinc-400 dark:bg-zinc-800/50 dark:text-zinc-400 hover:bg-brand-100 dark:hover:bg-brand-200"
+            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle hover:bg-brand-100 dark:hover:bg-brand-200"
           >
             All
           </Link>
           <Link
             href="/dashboard/assets?status=tested"
-            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-zinc-100/50 text-zinc-400 dark:bg-zinc-800/50 dark:text-zinc-400 hover:bg-brand-100 dark:hover:bg-brand-200"
+            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle hover:bg-brand-100 dark:hover:bg-brand-200"
           >
             Tested
           </Link>
           <Link
             href="/dashboard/assets?status=untested"
-            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-zinc-100/50 text-zinc-400 dark:bg-zinc-800/50 dark:text-zinc-400 hover:bg-brand-100 dark:hover:bg-brand-200"
+            className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle hover:bg-brand-100 dark:hover:bg-brand-200"
           >
             Un tested
           </Link>
@@ -138,8 +138,8 @@ export default async function AssetsPage() {
 
         {/* B-5: prompt to create a company first when none exists */}
         {!hasCompany && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-900/20 p-6 mb-8">
-            <h2 className="text-lg font-display font-bold text-rose-400 mb-2">
+          <div className="rounded-xl border border-severity-critical/30 bg-severity-critical/10 p-6 mb-8">
+            <h2 className="text-lg font-display font-bold text-severity-critical mb-2">
               Create your company first
             </h2>
             <p className="text-sm text-fg-muted mb-4">
@@ -148,7 +148,7 @@ export default async function AssetsPage() {
             </p>
             <Link
               href="/company"
-              className="inline-block rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+              className="inline-block rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
             >
               Create Company
             </Link>
@@ -192,73 +192,75 @@ export default async function AssetsPage() {
                   <h3 className="text-xs font-mono font-bold text-fg-muted uppercase mb-3">
                     Ungrouped ({ungrouped.length})
                   </h3>
-                  <table className="w-full text-left text-sm border-collapse">
-                    <thead>
-                      <tr className="border-b border-border">
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          Target
-                        </th>
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          Type
-                        </th>
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          Name
-                        </th>
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          Group
-                        </th>
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          In Scope
-                        </th>
-                        <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                          Created
-                        </th>
-                        {canManage ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm border-collapse">
+                      <thead>
+                        <tr className="border-b border-border">
                           <th className="px-4 py-3 text-xs font-mono text-fg-muted">
-                            Actions
+                            Target
                           </th>
-                        ) : null}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ungrouped.map((a) => (
-                        <tr
-                          key={a.id}
-                          className="border-b border-border/50 group-row"
-                          data-asset-id={a.id}
-                        >
-                          <td className="px-4 py-3 font-mono text-fg">
-                            {a.target}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-fg-muted">
-                            {a.type}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-fg-muted">
-                            {a.name || "—"}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-fg-muted">
-                            —
-                          </td>
-                          <td className="px-4 py-3 font-mono text-fg-muted">
-                            {a.inScope ? "Yes" : "No"}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-fg-muted">
-                            {new Date(a.createdAt).toLocaleDateString()}
-                          </td>
+                          <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                            Type
+                          </th>
+                          <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                            Name
+                          </th>
+                          <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                            Group
+                          </th>
+                          <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                            In Scope
+                          </th>
+                          <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                            Created
+                          </th>
                           {canManage ? (
-                            <td className="px-4 py-3">
-                              <GroupSelector
-                                assetId={a.id}
-                                currentGroupId={null}
-                                groups={groups}
-                              />
-                              <DeleteAssetButton assetId={a.id} assetName={a.name} />
-                            </td>
+                            <th className="px-4 py-3 text-xs font-mono text-fg-muted">
+                              Actions
+                            </th>
                           ) : null}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {ungrouped.map((a) => (
+                          <tr
+                            key={a.id}
+                            className="border-b border-border/50 group-row"
+                            data-asset-id={a.id}
+                          >
+                            <td className="px-4 py-3 font-mono text-fg truncate max-w-xs">
+                              {a.target}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-fg-muted">
+                              {a.type}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-fg-muted truncate max-w-xs">
+                              {a.name || "—"}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-fg-muted">
+                              —
+                            </td>
+                            <td className="px-4 py-3 font-mono text-fg-muted">
+                              {a.inScope ? "Yes" : "No"}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-fg-muted">
+                              {new Date(a.createdAt).toLocaleDateString()}
+                            </td>
+                            {canManage ? (
+                              <td className="px-4 py-3">
+                                <GroupSelector
+                                  assetId={a.id}
+                                  currentGroupId={null}
+                                  groups={groups}
+                                />
+                                <DeleteAssetButton assetId={a.id} assetName={a.name} />
+                              </td>
+                            ) : null}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
@@ -271,7 +273,8 @@ export default async function AssetsPage() {
                     <h3 className="text-xs font-mono font-bold text-fg-muted uppercase mb-3">
                       {g.name} ({groupAssets.length})
                     </h3>
-                    <table className="w-full text-left text-sm border-collapse">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm border-collapse">
                       <thead>
                         <tr className="border-b border-border">
                           <th className="px-4 py-3 text-xs font-mono text-fg-muted">
@@ -312,13 +315,13 @@ export default async function AssetsPage() {
                             className="border-b border-border/50 group-row"
                             data-asset-id={a.id}
                           >
-                            <td className="px-4 py-3 font-mono text-fg">
+                            <td className="px-4 py-3 font-mono text-fg truncate max-w-xs">
                               {a.target}
                             </td>
                             <td className="px-4 py-3 font-mono text-fg-muted">
                               {a.type}
                             </td>
-                            <td className="px-4 py-3 font-mono text-fg-muted">
+                            <td className="px-4 py-3 font-mono text-fg-muted truncate max-w-xs">
                               {a.name || "—"}
                             </td>
                             <td className="px-4 py-3 font-mono text-fg-muted">
@@ -350,6 +353,7 @@ export default async function AssetsPage() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
                     {/* Reports for this group */}
                     {g.reportDocuments.length > 0 && (
                       <div className="mt-4 rounded-lg border border-border bg-bg-elevated p-4">
@@ -378,8 +382,8 @@ export default async function AssetsPage() {
         </div>
 
         {!canManage && (
-          <div className="mt-6 rounded-xl border border-rose-500/30 bg-rose-900/20 p-4">
-            <p className="text-sm text-rose-400 font-mono">
+          <div className="mt-6 rounded-xl border border-severity-critical/30 bg-severity-critical/10 p-4">
+            <p className="text-sm text-severity-critical font-mono">
               Tier {user.tier} — asset management requires Tier 5 or admin. You can view assets but cannot add or delete.
             </p>
           </div>

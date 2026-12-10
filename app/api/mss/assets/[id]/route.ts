@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
 
 // DELETE /api/mss/assets/[id] — Delete an asset (company-scoped)
 export async function DELETE(
@@ -46,6 +47,7 @@ export async function DELETE(
       where: { id },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });

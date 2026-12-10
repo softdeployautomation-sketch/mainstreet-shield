@@ -90,7 +90,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
   return (
     <div className="flex flex-col h-full gap-4 p-4">
       <div className="flex items-center gap-2 mb-4">
-        <span className="text-emerald-600 font-mono text-sm">›_</span>
+        <span className="text-brand-400 font-mono text-sm">›_</span>
         <h1 className="text-xl font-semibold">New Test Workflow</h1>
       </div>
 
@@ -106,7 +106,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full rounded border border-border bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded border border-border bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             placeholder="e.g. Quarterly Penetration Test"
           />
         </div>
@@ -118,7 +118,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            className="w-full rounded border border-input bg-background px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             placeholder="What does this workflow test and why?"
           ></textarea>
         </div>
@@ -130,7 +130,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
             rows={3}
             value={agentPrompt}
             onChange={(e) => setAgentPrompt(e.target.value)}
-            className="w-full rounded border border-input bg-background px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             placeholder="e.g. Research possible vibecoded apps and find web details"
           ></textarea>
           <p className="mt-1 text-xs text-fg-muted">Sent to the agent when the workflow runs.</p>
@@ -146,7 +146,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="daily"
                 checked={triggerType === "daily"}
                 onChange={(e) => setTriggerType(e.target.value as "daily" | "one_time" | "custom" | "manual")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               Daily at time
             </label>
@@ -157,7 +157,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="one_time"
                 checked={triggerType === "one_time"}
                 onChange={(e) => setTriggerType(e.target.value as "daily" | "one_time" | "custom" | "manual")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               One-time date/time
             </label>
@@ -168,7 +168,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="custom"
                 checked={triggerType === "custom"}
                 onChange={(e) => setTriggerType(e.target.value as "daily" | "one_time" | "custom" | "manual")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               Custom cron
             </label>
@@ -179,7 +179,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="manual"
                 checked={triggerType === "manual"}
                 onChange={(e) => setTriggerType(e.target.value as "daily" | "one_time" | "custom" | "manual")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               Manual only
             </label>
@@ -193,7 +193,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
               type="time"
               value={dailyTime}
               onChange={(e) => setDailyTime(e.target.value)}
-              className="w-48 rounded border border-input bg-background px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
+              className="w-48 rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             />
           </div>
         )}
@@ -205,7 +205,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
               type="datetime-local"
               value={oneTimeDateTime}
               onChange={(e) => setOneTimeDateTime(e.target.value)}
-              className="w-full rounded border border-input bg-background px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
+              className="w-full rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             />
           </div>
         )}
@@ -217,8 +217,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
               type="text"
               value={customCron}
               onChange={(e) => setCustomCron(e.target.value)}
-              className="w-full rounded border border-input bg-background px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-emerald-500"
-              placeholder="e.g. 0 8 * * *"
+              className="w-full rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             />
             <p className="mt-1 text-xs text-fg-muted">Any valid cron expression (e.g. "0 8 * * *" for daily 8am).</p>
           </div>
@@ -230,7 +229,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
               type="checkbox"
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
-              className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+              className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
             />
             Enabled
           </label>
@@ -246,7 +245,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="draft"
                 checked={status === "draft"}
                 onChange={(e) => setStatus(e.target.value as "draft" | "active")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               Draft
             </label>
@@ -257,7 +256,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                 value="active"
                 checked={status === "active"}
                 onChange={(e) => setStatus(e.target.value as "draft" | "active")}
-                className="rounded border-input bg-background text-emerald-600 focus:ring-emerald-500"
+                className="rounded border-input bg-bg text-brand-400 focus:ring-brand-400"
               />
               Active
             </label>
@@ -275,7 +274,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                   value={stepNames[i] ?? ""}
                   onChange={(e) => setStep(i, "name", e.target.value)}
                   placeholder={`Step ${i + 1} name (optional)`}
-                  className="flex-1 rounded border border-input bg-background px-3 py-2 text-sm text-fg"
+                  className="flex-1 rounded border border-input bg-bg px-3 py-2 text-sm text-fg"
                 />
                 <input
                   name={`steps[${i}].tool`}
@@ -283,7 +282,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
                   value={stepTools[i] ?? ""}
                   onChange={(e) => setStep(i, "tool", e.target.value)}
                   placeholder="Tool (optional)"
-                  className="w-48 rounded border border-input bg-background px-3 py-2 text-sm text-fg"
+                  className="w-48 rounded border border-input bg-bg px-3 py-2 text-sm text-fg"
                 />
               </div>
             ))}
@@ -291,14 +290,14 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
           <button
             type="button"
             onClick={addStep}
-            className="text-xs text-emerald-600 hover:underline"
+            className="text-xs text-brand-400 hover:underline"
           >
             + Add step
           </button>
         </div>
 
         {error ? (
-          <p className="mb-4 text-sm text-rose-500 font-mono" role="alert">
+          <p className="mb-4 text-sm text-severity-critical font-mono" role="alert">
             {error}
           </p>
         ) : null}
@@ -307,13 +306,13 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
           <button
             type="submit"
             disabled={submitting}
-            className="flex-1 rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
+            className="flex-1 rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-60"
           >
             {submitting ? "Creating…" : "Create Workflow"}
           </button>
           <a
             href="/dashboard/workflows"
-            className="flex-1 rounded border border-input bg-background px-4 py-2 text-sm text-fg text-center hover:bg-muted"
+            className="flex-1 rounded border border-input bg-bg px-4 py-2 text-sm text-fg text-center hover:bg-bg-subtle"
           >
             Cancel
           </a>

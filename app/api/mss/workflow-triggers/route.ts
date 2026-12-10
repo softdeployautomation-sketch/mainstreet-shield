@@ -2,6 +2,9 @@ import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { parseCron } from "@/lib/workflows/cron";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
+
+export const dynamic = "force-dynamic";
 
 const MAX_ACTIVE_TRIGGERS_PER_COMPANY = 50;
 const MIN_INTERVAL_MINUTES = 10;
@@ -124,6 +127,7 @@ export async function POST(req: Request) {
       },
     });
 
+    revalidateDashboardData();
     return NextResponse.json(trigger, { status: 201 });
   } catch (error) {
     console.error("POST /api/mss/workflow-triggers error:", error);

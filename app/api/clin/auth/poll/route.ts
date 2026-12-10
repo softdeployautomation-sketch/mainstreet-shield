@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { pollClineDeviceAuth } from "@/lib/clin/device-auth";
+import { resetCline } from "@/lib/clin/cline-session";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,10 @@ export async function POST(req: Request) {
 
   switch (result.status) {
     case "connected":
+      // Cold-resume the ClineCore singleton so the next getCline() creates a
+      // fresh instance bound to the newly connected credentials, preventing
+      // stale auth context from leaking across account switches.
+      resetCline();
       return NextResponse.json({
         ok: true,
         connected: true,

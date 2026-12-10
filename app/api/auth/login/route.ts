@@ -56,6 +56,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
+    // Require admin approval before issuing a session.
+    const pending = await db.pendingSignup.findUnique({ where: { email: user.email } });
+    if (!pending || pending.status !== "approved") {
+      return NextResponse.json(
+        { error: "Account pending admin approval — sign in unavailable until approved." },
+        { status: 403 }
+      );
+    }
+
     await createSession({
       id: user.id,
       email: user.email,

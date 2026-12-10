@@ -131,7 +131,7 @@ export default async function ReportsPage() {
                       <div className="flex items-center gap-3">
                         <Link
                           href={`/dashboard/reports/${d.id}`}
-                          className="text-xs text-emerald-400 hover:text-emerald-300 underline"
+                          className="text-xs text-severity-low hover:text-brand-300 underline"
                         >
                           Open
                         </Link>
@@ -148,6 +148,13 @@ export default async function ReportsPage() {
                           className="text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 underline"
                         >
                           DOC
+                        </a>
+                        <a
+                          href={`/api/mss/agent/report-documents/${d.id}/export?format=xlsx`}
+                          download
+                          className="text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 underline"
+                        >
+                          XLSX
                         </a>
                       </div>
                     </td>

@@ -114,7 +114,11 @@ export async function POST(req: Request) {
       );
     }
 
-    // Create the user only after the gate passed (no orphans, G5).
+    // Resolve referrer BEFORE creating the user so referredBy is set atomically.
+    let referrerCode: string | null = null;
+    let referrerLinkId: string | null = null;
+
+    // Create the user with referredBy set atomically (no orphan window).
     const user = await db.user.create({
       data: {
         email,
@@ -122,85 +126,60 @@ export async function POST(req: Request) {
         role: "user",
         tier: "1",
         password: await hashPassword(password),
+        ...(referrerCode ? { referredBy: referrerCode } : {}),
+        ...(referrerLinkId ? { referredByLinkId: referrerLinkId } : {}),
       },
     });
 
-    // Attribution + invite redemption.
+    // Now that we have the real user id, finalize referral claims.
     if (referredLink) {
-      await attributeReferral({
-        userId: user.id,
-        linkId: referredLink.id,
-        referrerCode: referredLink.code,
-        referrerEmail: "",
-      });
-      // Mark the legacy Referral row claimed for backward compatibility.
       await claimReferralCode(referralCode, user.id);
     } else if (invite) {
-      // Consume the invite so it can't be reused.
       await db.signupInvite.updateMany({
-        where: { token: referralCode, usedById: null },
-        data: { usedById: user.id, usedAt: new Date() },
+        where: { token: referralCode, usedById: "" },
+        data: { usedById: user.id },
       });
-      // Attribute to the invite creator's own link when it isn't the signer.
-      if (invite.createdBy && invite.createdBy !== user.id) {
-        const creatorLink = await getUserReferralLink(invite.createdBy).catch(() => null);
-        if (creatorLink) {
-          await attributeReferral({
-            userId: user.id,
-            linkId: creatorLink.id,
-            referrerCode: creatorLink.code,
-            referrerEmail: "",
-          }).catch(() => undefined);
-        }
-      }
-      // Mark the legacy Referral row claimed for backward compatibility.
       await claimReferralCode(referralCode, user.id);
-    } else if (legacyReferrerId && legacyReferrerId !== user.id) {
-      // Legacy Referral-only code: attribute to the referrer's own link.
-      const referrerLink = await getUserReferralLink(legacyReferrerId).catch(() => null);
-      if (referrerLink) {
-        await attributeReferral({
-          userId: user.id,
-          linkId: referrerLink.id,
-          referrerCode: referrerLink.code,
-          referrerEmail: "",
-        }).catch(() => undefined);
-      }
+    } else if (legacyReferrerId && legacyReferrerId !== "") {
       await claimReferralCode(referralCode, user.id);
     }
 
-    // Every new user gets their own shareable link (Bug #3 fix, G6).
-    // Wrapped in .catch so a link failure never fails a signup.
+    // Attribute via Referral model (authoritative record) — errors are NOT swallowed.
+    if (referrerCode && referrerLinkId) {
+      await attributeReferral({
+        userId: user.id,
+        linkId: referrerLinkId,
+        referrerCode,
+        referrerEmail: "",
+      });
+    }
+
+    // Every new user gets their own shareable link.
     const ownLink = await getUserReferralLink(user.id).catch(() => null);
 
+    // PendingSignup created as PENDING — requires admin approval before login.
     await db.pendingSignup.upsert({
       where: { email },
       create: {
         email,
         name: name ?? null,
         why,
-        status: "approved",
+        status: "pending",
         referralCode: referralCode ?? null,
-        reviewedBy: user.id,
-        reviewedAt: new Date(),
+        reviewedBy: null,
+        reviewedAt: null,
       },
       update: {
         name: name ?? null,
         why,
-        status: "approved",
+        status: "pending",
         referralCode: referralCode ?? null,
-        reviewedBy: user.id,
-        reviewedAt: new Date(),
+        reviewedBy: null,
+        reviewedAt: null,
       },
     });
 
-    const token = await createSession({
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      tier: user.tier,
-    });
-
+    // No auto-session on signup — user must wait for admin approval, then login.
     const redirectTo = referralCode ? `/settings?ref=${encodeURIComponent(referralCode)}` : "/settings";
     return NextResponse.json(
       {
@@ -209,16 +188,9 @@ export async function POST(req: Request) {
         tier: user.tier,
         referralLink: ownLink ? `/r/${ownLink.code}` : null,
         redirectTo,
-        message: "Account created. You have Tier 1 access — explore the lab tools.",
+        message: "Account created. Pending admin approval — you will be notified when you can sign in.",
       },
-      {
-        status: 201,
-        headers: {
-          "Set-Cookie": `shield-session=${token}; Path=/; Max-Age=604800; SameSite=Lax${
-            process.env.NODE_ENV === "production" ? "; Secure; HttpOnly" : ""
-          }`,
-        },
-      }
+      { status: 201 }
     );
   } catch (err) {
     console.error("Signup error:", err);

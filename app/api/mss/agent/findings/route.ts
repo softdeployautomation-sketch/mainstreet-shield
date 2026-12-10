@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
 import { z } from "zod";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
 
 const findingSchema = z.object({
   title: z.string().min(1, "Title is required"),
@@ -108,6 +109,7 @@ export async function POST(req: Request) {
       },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true, finding }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -173,6 +175,7 @@ export async function PATCH(req: Request) {
       },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ ok: true, finding });
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -219,6 +222,7 @@ export async function DELETE(req: Request) {
 
   await db.agentFinding.delete({ where: { id } });
 
+  revalidateDashboardData();
   return NextResponse.json({ ok: true });
 }
 

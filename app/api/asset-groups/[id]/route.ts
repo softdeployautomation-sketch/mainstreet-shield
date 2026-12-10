@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { revalidateDashboardData } from "@/lib/dashboard-revalidate";
 import { z } from "zod";
 
 const updateGroupSchema = z.object({
@@ -87,6 +88,7 @@ export async function PUT(
       data: { name: data.name },
     });
 
+    revalidateDashboardData();
     return NextResponse.json({ id: group.id, name: group.name });
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -133,6 +135,7 @@ export async function DELETE(
   });
   // Assets in the group keep groupId = null (SetNull on relation)
 
+  revalidateDashboardData();
   return NextResponse.json({ ok: true });
 }
 

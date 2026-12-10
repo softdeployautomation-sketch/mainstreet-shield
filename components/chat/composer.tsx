@@ -2,13 +2,9 @@
 
 import * as React from "react";
 import { Paperclip, Square } from "lucide-react";
-import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
 
 interface ComposerProps {
-  value: string;
-  onChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
   sending: boolean;
@@ -18,8 +14,6 @@ interface ComposerProps {
 }
 
 export function Composer({
-  value,
-  onChange,
   onSend,
   onStop,
   onAttach,
@@ -29,11 +23,21 @@ export function Composer({
   onRemoveFile,
 }: ComposerProps) {
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  // Draft lives here so keystrokes never re-render the transcript.
+  const [draft, setDraft] = React.useState("");
+
+  const canSend = !sending && !disabled && (draft.trim().length > 0 || pendingFiles.length > 0);
+
+  const handleSend = React.useCallback(() => {
+    if (!canSend) return;
+    onSend(draft);
+    setDraft("");
+  }, [canSend, draft, onSend]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSend();
+      handleSend();
     }
   };
 
@@ -42,14 +46,7 @@ export function Composer({
     for (const item of items) {
       if (item.type.startsWith("image/")) {
         e.preventDefault();
-        const file = item.getAsFile();
-        if (file) {
-          const reader = new FileReader();
-          reader.onload = () => {
-            onAttach();
-          };
-          reader.readAsDataURL(file);
-        }
+        onAttach();
       }
     }
   };
@@ -60,7 +57,7 @@ export function Composer({
       ta.style.height = "auto";
       ta.style.height = `${ta.scrollHeight}px`;
     }
-  }, [value]);
+  }, [draft]);
 
   return (
     <div className="border-t border-border p-3 bg-bg-elevated">
@@ -87,8 +84,8 @@ export function Composer({
         )}
         <textarea
           ref={textareaRef}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder="Ask the MSS Agent…"
@@ -97,31 +94,18 @@ export function Composer({
           className="flex-1 resize-none border border-border rounded-md bg-bg-elevated text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-60"
         />
         <button
-          onClick={() => void (document.getElementById("chat-file-input") as HTMLInputElement)?.click()}
+          onClick={() => void onAttach()}
           disabled={disabled || sending}
-          className="rounded-md border border-border bg-bg-elevated text-fg p-2 hover:bg-surface-hover disabled:opacity-60 disabled:pointer-events-none"
+          className="pressable rounded-md border border-border bg-bg-elevated text-fg p-2 hover:bg-surface-hover disabled:opacity-60 disabled:pointer-events-none"
           title="Attach files / images"
           aria-label="Attach files"
         >
           <Paperclip className="w-4 h-4" />
         </button>
-        <input
-          id="chat-file-input"
-          type="file"
-          multiple
-          accept="image/*,.pdf,.txt,.md,.json"
-          className="hidden"
-          onChange={(e) => {
-            const files = e.target.files;
-            if (files && files.length > 0) {
-              onAttach();
-            }
-          }}
-        />
         <button
-          onClick={() => (sending ? onStop() : onSend())}
-          disabled={sending ? false : !value.trim() || disabled}
-          className="rounded-md bg-brand-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60 disabled:cursor-not-allowed hover:!bg-brand-500 disabled:hover:!bg-brand-600"
+          onClick={() => (sending ? onStop() : handleSend())}
+          disabled={!sending && !canSend}
+          className="pressable pressable-glow rounded-md bg-brand-600 px-3 py-2 text-xs font-bold text-white shadow-[0_6px_24px_-12px_var(--color-brand-600)] disabled:opacity-60 disabled:cursor-not-allowed hover:!bg-brand-500 disabled:hover:!bg-brand-600"
         >
           {sending ? (
             <>

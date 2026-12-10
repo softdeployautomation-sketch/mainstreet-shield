@@ -7,7 +7,7 @@ import { hasAccessGate } from "@/lib/referral";
 import { SignupForm } from "@/components/signup-form";
 
 export const metadata: Metadata = {
-  title: "Apply for Access — MainStreet Shield",
+  title: "Create Account — MainStreet Shield",
 };
 
 export const dynamic = "force-dynamic";
@@ -68,11 +68,15 @@ export default async function SignupPage({
         <div className="w-full rounded-xl border border-border bg-bg-elevated p-8 md:p-12">
           <div className="flex items-center gap-2 mb-6">
             <span className="text-brand-600 font-mono text-xs dark:text-brand-400">›_</span>
-            <h1 className="text-3xl font-display font-bold tracking-tight">Apply for access</h1>
+            <h1 className="text-3xl font-display font-bold tracking-tight">Create account</h1>
           </div>
           <p className="text-fg-muted text-sm md:text-base mb-8 leading-relaxed">
-            MainStreet Shield is referral-only. Complete the application below
-            and we will review it. You will hear back by email.
+            Creating an account requires a valid invite or referral link. If you
+            don&apos;t have one yet,{" "}
+            <Link href="/apply" className="font-medium text-brand-600 hover:underline dark:text-brand-400">
+              apply for access
+            </Link>{" "}
+            — applications are open to any business.
           </p>
 
           {signedInNotice && (

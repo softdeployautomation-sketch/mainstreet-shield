@@ -79,6 +79,11 @@
   --color-fg-subtle: var(--fg-subtle);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
+  --color-severity-info: var(--color-severity-info);
+  --color-severity-low: var(--color-severity-low);
+  --color-severity-medium: var(--color-severity-medium);
+  --color-severity-high: var(--color-severity-high);
+  --color-severity-critical: var(--color-severity-critical);
 }
 
 /* ── :root / .dark surface block (dark-first, slate) ── */
@@ -217,5 +222,242 @@ body {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* ============================================================
+   MSS Motion & Atmosphere layer
+   CSS-first (compositor-friendly): transform/opacity only.
+   Motion library is reserved for orchestrated entrances.
+   ============================================================ */
+
+:root {
+  --mss-glow-1: rgba(124, 92, 255, 0.16);
+  --mss-glow-2: rgba(34, 211, 238, 0.10);
+  --mss-glow-3: rgba(229, 136, 42, 0.08);
+  --mss-grid-line: rgba(21, 25, 37, 0.055);
+  --mss-scan: rgba(124, 92, 255, 0.10);
+}
+
+.dark {
+  --mss-glow-1: rgba(124, 92, 255, 0.26);
+  --mss-glow-2: rgba(34, 211, 238, 0.15);
+  --mss-glow-3: rgba(229, 136, 42, 0.12);
+  --mss-grid-line: rgba(231, 233, 239, 0.045);
+  --mss-scan: rgba(124, 92, 255, 0.16);
+}
+
+/* ── Ambient background: aurora blobs + grid + scan sweep ── */
+.mss-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mss-aurora-a,
+.mss-aurora-b {
+  position: absolute;
+  inset: -45%;
+  border-radius: 50%;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.mss-aurora-a {
+  background:
+    radial-gradient(closest-side at 32% 38%, var(--mss-glow-1), transparent 72%),
+    radial-gradient(closest-side at 72% 66%, var(--mss-glow-2), transparent 72%);
+  animation: mss-drift-a 28s ease-in-out infinite alternate;
+}
+
+.mss-aurora-b {
+  background:
+    radial-gradient(closest-side at 62% 28%, var(--mss-glow-3), transparent 72%),
+    radial-gradient(closest-side at 28% 76%, var(--mss-glow-2), transparent 72%);
+  opacity: 0.85;
+  animation: mss-drift-b 36s ease-in-out infinite alternate;
+}
+
+@keyframes mss-drift-a {
+  from { transform: translate3d(-6%, -4%, 0) rotate(-8deg) scale(1.1); }
+  to   { transform: translate3d(6%, 5%, 0) rotate(8deg) scale(1.25); }
+}
+
+@keyframes mss-drift-b {
+  from { transform: translate3d(5%, 3%, 0) rotate(6deg) scale(1.15); }
+  to   { transform: translate3d(-5%, -6%, 0) rotate(-6deg) scale(1.3); }
+}
+
+.mss-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--mss-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mss-grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 22%, #000 0%, transparent 72%);
+  mask-image: radial-gradient(ellipse at 50% 22%, #000 0%, transparent 72%);
+  opacity: 0.8;
+}
+
+.mss-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 140px;
+  background: linear-gradient(to bottom, transparent, var(--mss-scan), transparent);
+  opacity: 0.5;
+  will-change: transform;
+  animation: mss-scan 19s linear infinite;
+}
+
+@keyframes mss-scan {
+  from { transform: translate3d(0, -20vh, 0); }
+  to   { transform: translate3d(0, 120vh, 0); }
+}
+
+/* ── Press / hover feedback (all interactive elements) ── */
+.pressable {
+  transition-property: transform, box-shadow, background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out-expo);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pressable:not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pressable-glow:not(:disabled):hover {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--color-brand-500) 45%, transparent),
+      0 0 24px -6px color-mix(in srgb, var(--color-brand-500) 70%, transparent);
+  }
+}
+
+/* ── Active nav glow (sidebar + mobile) ── */
+.mss-nav-active {
+  box-shadow:
+    inset 2px 0 0 color-mix(in srgb, var(--color-brand-500) 85%, transparent),
+    0 0 22px -12px color-mix(in srgb, var(--color-brand-500) 90%, transparent);
+}
+
+/* ── Status LED pulse ── */
+.status-led {
+  animation: mss-led 2.4s ease-out infinite;
+}
+
+@keyframes mss-led {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); }
+  70%  { box-shadow: 0 0 0 6px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* ── Animated gradient text (brand / hero) ── */
+.text-flow {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-brand-500),
+    #22d3ee,
+    var(--color-accent-400),
+    var(--color-brand-400),
+    var(--color-brand-500)
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mss-text-flow 9s linear infinite;
+}
+
+@keyframes mss-text-flow {
+  to { background-position: 300% 0; }
+}
+
+/* ── Animated conic border (sparing use: heroes, key cards) ── */
+@property --mss-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.glow-border {
+  position: relative;
+  isolation: isolate;
+}
+
+.glow-border::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--mss-angle),
+    transparent 0deg,
+    color-mix(in srgb, var(--color-brand-500) 85%, transparent) 70deg,
+    #22d3ee 140deg,
+    transparent 210deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.75;
+  pointer-events: none;
+  animation: mss-angle 7s linear infinite;
+}
+
+@keyframes mss-angle {
+  to { --mss-angle: 360deg; }
+}
+
+/* ── Card lift (optional, for interactive cards) ── */
+.card-lift {
+  transition:
+    transform 220ms var(--ease-out-expo),
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card-lift:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--color-brand-500) 38%, var(--border));
+    box-shadow: 0 16px 44px -22px color-mix(in srgb, var(--color-brand-500) 80%, transparent);
+  }
+}
+
+/* ── Terminal dock enter (panel presence, 200-400ms panel range) ── */
+.dock-enter {
+  animation: fade-up 200ms var(--ease-out-expo) both;
+}
+
+/* ── Reduced motion: keep colour feedback, drop movement ── */
+@media (prefers-reduced-motion: reduce) {
+  .mss-aurora-a,
+  .mss-aurora-b,
+  .mss-scanline,
+  .text-flow,
+  .glow-border::before,
+  .status-led {
+    animation: none !important;
+  }
+
+  .pressable:not(:disabled):not([aria-disabled="true"]):active,
+  .card-lift:hover {
+    transform: none;
+  }
+}
+
+@supports not ((background-clip: text) or (-webkit-background-clip: text)) {
+  .text-flow {
+    background: none;
+    color: var(--color-brand-500);
   }
 }

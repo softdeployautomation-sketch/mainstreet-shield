@@ -4,7 +4,8 @@ import type { NextRequest } from "next/server";
 // Middleware for MainStreet Shield standalone domain (mainstreetmint.click).
 // Referral-gated model:
 //   - / (homepage) is public — no redirect.
-//   - /login redirects to / unless sw_ref cookie present.
+//   - /apply is public — anyone can submit an application.
+//   - /login redirects to / unless sw_ref cookie present (or ?ref=CODE validates).
 //   - /signup, /shield, /dashboard, /agent, /company require sw_ref cookie
 //     → redirect to / if missing.
 //   - /r/:code validates the referral code, sets sw_ref cookie, then
@@ -18,6 +19,11 @@ export async function middleware(request: NextRequest) {
 
   // Public homepage — never redirect.
   if (path === "/") return NextResponse.next();
+
+  // /apply is public application intake — anyone can submit without a referral.
+  if (path === "/apply" || path.startsWith("/apply/")) {
+    return NextResponse.next();
+  }
 
   // /r/:code — let app/r/[code]/route.ts own it (validates ReferralLink +
   // SignupInvite, stamps sw_ref cookie, 302s to /login). Middleware must not

@@ -50,7 +50,13 @@ export default function RootLayout({
         ></script>
       </head>
       <body className={`${geist.variable} ${geistMono.variable} bg-bg text-fg min-h-screen selection:bg-brand-200 selection:text-fg`}>
-        {children}
+        <div className="mss-ambient" aria-hidden="true">
+          <div className="mss-aurora-a" />
+          <div className="mss-aurora-b" />
+          <div className="mss-grid" />
+          <div className="mss-scanline" />
+        </div>
+        <div className="relative z-10 min-h-screen">{children}</div>
       </body>
     </html>
   );
