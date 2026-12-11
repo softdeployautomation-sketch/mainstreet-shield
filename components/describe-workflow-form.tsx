@@ -118,7 +118,7 @@ export function DescribeWorkflowForm() {
     <div className="rounded border border-border bg-bg-elevated p-6 mb-8">
       <h2 className="text-lg font-display font-bold mb-4">Describe → Create Workflow</h2>
       <p className="text-sm text-fg-muted mb-4">
-        Describe a workflow in natural language (e.g. "scan mainstreetmint.click for open ports,
+        Describe a workflow in natural language (e.g. "scan mainstreetmint.sbs for open ports,
         then check for SSH weak passwords"). The MSS Agent will parse it and create the workflow
         with steps in your company.
       </p>

@@ -158,7 +158,8 @@ export default async function AssetDetailPage({ params }: { params: { id: string
               <p className="text-sm text-fg-muted">No findings for this asset yet.</p>
             </div>
           ) : (
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto">
+              <table className="min-w-[500px] w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-bg/50">
                   <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Title</th>
@@ -187,7 +188,8 @@ export default async function AssetDetailPage({ params }: { params: { id: string
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           )}
         </div>
       </div>

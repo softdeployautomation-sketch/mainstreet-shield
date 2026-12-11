@@ -112,9 +112,12 @@ export default async function AssetsPage() {
           ← Back to dashboard
         </Link>
           <h1 className="text-3xl font-display font-bold tracking-tight mt-2">Assets</h1>
+          <p className="text-sm text-fg-muted mt-1">
+            Inventory of all tracked targets — type, group, scope, tested/untested status.
+          </p>
 
         {/* Filter links */}
-        <div className="flex gap-2 mb-6">
+        <div className="flex flex-wrap gap-2 mb-6">
           <Link
             href="/dashboard/assets"
             className="text-sm font-mono rounded px-3 py-1.5 transition-colors bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle hover:bg-brand-100 dark:hover:bg-brand-200"

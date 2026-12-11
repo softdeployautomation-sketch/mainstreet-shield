@@ -168,10 +168,10 @@ export function AppShell({ user, children }: AppShellProps) {
         />
       )}
 
-      {/* Sidebar container */}
+      {/* Sidebar container: desktop only; hidden on mobile until drawer opens */}
       <div
         ref={sidebarContainerRef}
-        className="fixed inset-y-0 left-0 z-40"
+        className="fixed inset-y-0 left-0 z-40 hidden md:block"
         onPointerEnter={onSidebarMouseEnter}
         onPointerLeave={onSidebarMouseLeave}
         onFocus={onSidebarFocusIn}

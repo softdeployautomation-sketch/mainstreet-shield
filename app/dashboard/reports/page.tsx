@@ -81,6 +81,9 @@ export default async function ReportsPage() {
             Asset groups
           </Link>
         </div>
+        <p className="text-sm text-fg-muted font-mono mb-6">
+          Scan reports and exported documents grouped by asset group.
+        </p>
         {documents.length === 0 ? (
           <div className="rounded-xl border border-border/50 bg-bg/50 p-8 text-center">
             <p className="text-sm text-fg-muted font-mono">No report documents yet.</p>
@@ -89,8 +92,8 @@ export default async function ReportsPage() {
             </p>
           </div>
         ) : (
-          <div className="rounded-xl border border-border/50 bg-bg/50 overflow-hidden">
-            <table className="w-full text-left border-collapse">
+          <div className="rounded-xl border border-border/50 bg-bg/50 overflow-x-auto">
+            <table className="min-w-[700px] w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-border/50">
                   <th className="px-4 py-3 text-xs font-mono text-fg-muted">Title</th>
@@ -107,7 +110,7 @@ export default async function ReportsPage() {
                     key={d.id}
                     className="border-b border-border/50 hover:bg-bg/30 transition-colors"
                   >
-                    <td className="px-4 py-3 font-mono text-fg">
+                    <td className="px-4 py-3 font-mono text-fg truncate">
                       <Link
                         href={`/dashboard/reports/${d.id}`}
                         className="text-brand-600 dark:text-brand-400 hover:underline"
@@ -127,7 +130,7 @@ export default async function ReportsPage() {
                     <td className="px-4 py-3 font-mono text-fg-muted">
                       {formatDate(d.updatedAt)}
                     </td>
-                    <td className="px-4 py-3 font-mono">
+                    <td className="px-4 py-3 font-mono whitespace-nowrap">
                       <div className="flex items-center gap-3">
                         <Link
                           href={`/dashboard/reports/${d.id}`}

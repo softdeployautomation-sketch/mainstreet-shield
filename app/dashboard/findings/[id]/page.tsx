@@ -104,7 +104,7 @@ export default async function FindingDetailPage({ params }: { params: { id: stri
           <table className="w-full text-sm">
             <tbody>
               <tr className="border-b border-border/50">
-                <td className="px-4 py-3 text-xs font-mono text-fg-muted w-1/3">Company</td>
+                <td className="px-4 py-3 text-xs font-mono text-fg-muted">Company</td>
                 <td className="px-4 py-3 font-mono text-fg">{finding.companyId}</td>
               </tr>
               <tr className="border-b border-border/50">

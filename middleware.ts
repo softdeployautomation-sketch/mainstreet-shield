@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-// Middleware for MainStreet Shield standalone domain (mainstreetmint.click).
+// Middleware for MainStreet Shield standalone domain (mainstreetmint.sbs).
 // Referral-gated model:
 //   - / (homepage) is public — no redirect.
 //   - /apply is public — anyone can submit an application.
@@ -12,7 +12,7 @@ import type { NextRequest } from "next/server";
 //     redirects to /signup.
 export async function middleware(request: NextRequest) {
   const host = request.headers.get("host") || "";
-  const isShieldDomain = host.includes("mainstreetmint.click");
+  const isShieldDomain = host.includes("mainstreetmint.sbs");
   const path = request.nextUrl.pathname;
 
   const swRef = request.cookies.get("sw_ref");

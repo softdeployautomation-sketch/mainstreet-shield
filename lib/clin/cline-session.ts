@@ -20,6 +20,7 @@ import { _sessionOwner } from "@/lib/clin/session-owner";
 import { resetClineSessionOwner } from "@/lib/clin/session-owner";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { sendEmail } from "@/lib/email";
 import { Prisma } from "@prisma/client";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { publishScanEvent } from "@/lib/mss/scan-events";
@@ -4170,8 +4171,93 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
     },
 
     {
+      name: "delete_workflow",
+      description: "Delete a workflow owned by the user's company. Input: { workflowId }. Destructive — confirm intent before calling. Permanently removes the workflow and all its triggers, steps, and runs. Verifies ownership (C1). Returns { ok, workflowId, deleted }.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          workflowId: { type: "string", description: "Workflow id to delete" },
+        },
+        required: ["workflowId"],
+        additionalProperties: false,
+      },
+      execute: async (input: unknown) => {
+        const { workflowId } = input as { workflowId: string };
+        const company = await db.company.findUnique({ where: { userId } });
+        if (!company) return { error: "company_not_found" };
+        const workflow = await db.workflow.findUnique({ where: { id: workflowId } });
+        if (!workflow) return { error: "workflow_not_found" };
+        if (workflow.companyId !== company.id) return { error: "forbidden" };
+        await db.workflow.delete({ where: { id: workflowId } });
+        return { ok: true, workflowId, deleted: true };
+      },
+    },
+
+    {
+      name: "update_workflow",
+      description: "Update a workflow owned by the user's company. Input: { workflowId, name?, description?, agentPrompt?, status?, enabled? }. Owned only — never reassign company. Verifies ownership (C1). Returns updated workflow fields.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          workflowId: { type: "string", description: "Workflow id to update" },
+          name: { type: "string", description: "New workflow name" },
+          description: { type: "string", description: "New description" },
+          agentPrompt: { type: "string", description: "New agent prompt" },
+          status: { type: "string", description: "New status (draft | active | completed | archived)" },
+          enabled: { type: "boolean", description: "Whether the workflow trigger is enabled" },
+        },
+        required: ["workflowId"],
+        additionalProperties: false,
+      },
+      execute: async (input: unknown) => {
+        const { workflowId, name, description, agentPrompt, status, enabled } = input as {
+          workflowId: string;
+          name?: string;
+          description?: string;
+          agentPrompt?: string;
+          status?: string;
+          enabled?: boolean;
+        };
+        const company = await db.company.findUnique({ where: { userId } });
+        if (!company) return { error: "company_not_found" };
+        const workflow = await db.workflow.findUnique({ where: { id: workflowId } });
+        if (!workflow) return { error: "workflow_not_found" };
+        if (workflow.companyId !== company.id) return { error: "forbidden" };
+
+        const updated = await db.workflow.update({
+          where: { id: workflowId },
+          data: {
+            ...(name !== undefined && { name }),
+            ...(description !== undefined && { description }),
+            ...(agentPrompt !== undefined && { agentPrompt }),
+            ...(status !== undefined && { status }),
+          },
+        });
+
+        if (enabled !== undefined) {
+          await db.workflowTrigger.updateMany({
+            where: { workflowId },
+            data: { enabled },
+          });
+        }
+
+        return {
+          ok: true,
+          workflow: {
+            id: updated.id,
+            name: updated.name,
+            description: updated.description,
+            agentPrompt: updated.agentPrompt,
+            status: updated.status,
+            enabled,
+          },
+        };
+      },
+    },
+
+    {
       name: "mss_send_email",
-      description: "Send an email via instaweb mail. Input: { to, subject, body, html? }. Verifies user's company exists. Creates a Notification row with channel 'email' and status 'pending'. Returns { notificationId, status }.",
+      description: "Send an email via Resend. Input: { to, subject, body, html?, fromAgent?, type? }. Verifies user's company exists and emailEnabled preference. Creates a Notification row with channel 'email', sends via Resend, then updates status to sent/failed with timestamps. Returns { notificationId, status, sent }.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4179,26 +4265,97 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
           subject: { type: "string", description: "Email subject" },
           body: { type: "string", description: "Email body (plain text)" },
           html: { type: "string", description: "Optional HTML body" },
+          fromAgent: { type: "boolean", description: "If true, sender name is 'MSS Agent'; otherwise 'Mainstreet' (default false)" },
+          type: { type: "string", description: "Notification type (default 'workflow_approval')" },
         },
         required: ["to", "subject", "body"],
         additionalProperties: false,
       },
       execute: async (input: unknown) => {
-        const { to, subject, body, html } = input as { to: string; subject: string; body: string; html?: string };
+        const { to, subject, body, html, fromAgent = false, type = "workflow_approval" } = input as {
+          to: string;
+          subject: string;
+          body: string;
+          html?: string;
+          fromAgent?: boolean;
+          type?: string;
+        };
         const company = await db.company.findUnique({ where: { userId } });
         if (!company) return { error: "company_not_found" };
+
+        // Honor per-user email opt-out
+        const pref = await db.notificationPreference.findUnique({ where: { userId } });
+        if (pref && !pref.emailEnabled) {
+          const notification = await db.notification.create({
+            data: {
+              userId,
+              type,
+              channel: "email",
+              status: "failed",
+              subject,
+              body: html ?? body,
+              metadata: { to, html, companyId: company.id, skipped: "email_disabled" },
+              error: "email_disabled",
+            },
+          });
+          return {
+            notificationId: notification.id,
+            status: notification.status,
+            sent: false,
+            skipped: "email_disabled",
+          };
+        }
+
         const notification = await db.notification.create({
           data: {
             userId,
-            type: "system_alert",
+            type,
             channel: "email",
             status: "pending",
             subject,
             body: html ?? body,
-            metadata: { to, html, companyId: company.id },
+            metadata: { to, html, companyId: company.id, fromAgent },
           },
         });
-        return { notificationId: notification.id, status: notification.status };
+
+        const sendResult = await sendEmail({
+          to,
+          subject,
+          html: html ?? body,
+          fromAgent,
+        });
+
+        if (sendResult.ok) {
+          await db.notification.update({
+            where: { id: notification.id },
+            data: {
+              status: "sent",
+              sentAt: new Date(),
+              error: null,
+            },
+          });
+          return {
+            notificationId: notification.id,
+            status: "sent",
+            sent: true,
+            id: sendResult.id,
+          };
+        }
+
+        await db.notification.update({
+          where: { id: notification.id },
+          data: {
+            status: "failed",
+            failedAt: new Date(),
+            error: sendResult.error ?? "send_failed",
+          },
+        });
+        return {
+          notificationId: notification.id,
+          status: "failed",
+          sent: false,
+          error: sendResult.error,
+        };
       },
     },
     {

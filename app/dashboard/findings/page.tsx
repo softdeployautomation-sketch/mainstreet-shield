@@ -94,51 +94,53 @@ export default async function FindingsPage() {
               </p>
             </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border bg-bg/50">
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Title</th>
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Access Type</th>
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Severity</th>
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Status</th>
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Target</th>
-                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {findings.map((f) => (
-                  <tr key={f.id} className="border-b border-border/50 hover:bg-border/50 transition-colors cursor-pointer group">
-                    <td className="px-4 py-3 font-mono text-fg">
-                      <Link
-                        href={`/dashboard/findings/${f.id}`}
-                        className="hover:text-brand-600 dark:hover:text-brand-400"
-                      >
-                        {f.title}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${accessTypeColors[f.accessType] || accessTypeColors.other}`}>
-                        {f.accessType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border border-border/50 bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle">
-                        Unclassified
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${statusColors[f.status] || statusColors.open}`}>
-                        {f.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">{f.target}</td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      {new Date(f.createdAt).toLocaleDateString()}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="min-w-[600px] w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-bg/50">
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Title</th>
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Access Type</th>
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Severity</th>
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Status</th>
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Target</th>
+                    <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Date</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {findings.map((f) => (
+                    <tr key={f.id} className="border-b border-border/50 hover:bg-border/50 transition-colors cursor-pointer group">
+                      <td className="px-4 py-3 font-mono text-fg truncate">
+                        <Link
+                          href={`/dashboard/findings/${f.id}`}
+                          className="hover:text-brand-600 dark:hover:text-brand-400 block"
+                        >
+                          {f.title}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-fg-muted">
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${accessTypeColors[f.accessType] || accessTypeColors.other}`}>
+                          {f.accessType}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border border-border/50 bg-bg-subtle text-fg-muted dark:bg-bg-subtle dark:text-fg-subtle">
+                          Unclassified
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${statusColors[f.status] || statusColors.open}`}>
+                          {f.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-fg-muted truncate">{f.target}</td>
+                      <td className="px-4 py-3 font-mono text-fg-muted whitespace-nowrap">
+                        {new Date(f.createdAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

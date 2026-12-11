@@ -33,7 +33,7 @@ export async function GET() {
           startedAt: vm.startedAt?.toISOString() ?? null,
           stoppedAt: vm.stoppedAt?.toISOString() ?? null,
           vncProxyUrl: vm.state === "running"
-            ? `https://mainstreetmint.click/shield/vnc/`
+            ? `https://mainstreetmint.sbs/shield/vnc/`
             : null,
         }
       : null,

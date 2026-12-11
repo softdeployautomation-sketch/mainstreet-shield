@@ -50,7 +50,7 @@ export async function POST(req: Request) {
       },
     });
   } else if (vm.state === "running") {
-    return NextResponse.json({ ok: true, state: "running", vncProxyUrl: `https://mainstreetmint.click/shield/vnc/` });
+    return NextResponse.json({ ok: true, state: "running", vncProxyUrl: `https://mainstreetmint.sbs/shield/vnc/` });
   } else {
     vm = await db.shieldLinuxVM.update({
       where: { id: vm.id },
@@ -65,6 +65,6 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     state: vm.state,
-    vncProxyUrl: `https://mainstreetmint.click/shield/vnc/`,
+    vncProxyUrl: `https://mainstreetmint.sbs/shield/vnc/`,
   });
 }

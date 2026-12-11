@@ -4,6 +4,53 @@ import { timingSafeEqual } from "node:crypto";
 import { startClineSession } from "@/lib/clin/cline-session";
 import { nextRunAt } from "@/lib/workflows/cron";
 import { assertPlanExecutionAllowed } from "@/lib/assessment/approval";
+import { classifyWorkflow, type ClassifiableWorkflow } from "@/lib/workflows/classify";
+
+// ---------------------------------------------------------------------------
+// F — 14-day auto-delete for finished one-time workflows
+//
+// Delete Workflow where:
+//   createdAt < now - 14d
+//   AND (no trigger OR all triggers have maxRuns === 1)   → one-time
+//   AND status in ('completed','archived','draft')         → finished
+// Never delete recurring. Idempotent; errors are caught so the tick can't fail.
+// ReportDocument is group-scoped (groupId), never workflow-scoped — this only
+// deletes Workflow rows, so reports are never touched (no cascade).
+// ---------------------------------------------------------------------------
+async function purgeOldOneTimeWorkflows(now: Date): Promise<number> {
+  try {
+    const cutoff = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+
+    const oldWorkflows = await db.workflow.findMany({
+      where: {
+        createdAt: { lt: cutoff },
+        status: { in: ["completed", "archived", "draft"] },
+      },
+      include: { workflowTriggers: true },
+    });
+
+    const oneTimeIds: string[] = [];
+    for (const w of oldWorkflows) {
+      const cw: ClassifiableWorkflow = {
+        id: w.id,
+        workflowTriggers: w.workflowTriggers,
+      };
+      if (classifyWorkflow(cw) === "one_time") {
+        oneTimeIds.push(w.id);
+      }
+    }
+
+    if (oneTimeIds.length === 0) return 0;
+
+    const result = await db.workflow.deleteMany({
+      where: { id: { in: oneTimeIds } },
+    });
+    return result.count;
+  } catch (err) {
+    // Never let cleanup crash the tick.
+    return 0;
+  }
+}
 
 export const runtime = "nodejs";
 export async function POST(req: Request) {
@@ -29,6 +76,9 @@ export async function POST(req: Request) {
     }
 
     const now = new Date();
+
+    // F: purge finished one-time workflows older than 14 days at the start
+    const oneTimeDeleted = await purgeOldOneTimeWorkflows(now);
 
     // Due query: enabled triggers where nextRunAt <= now OR nextRunAt is null
     const dueTriggers = await db.workflowTrigger.findMany({
@@ -236,6 +286,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       runsCreated,
       count: runsCreated.length,
+      oneTimeDeleted,
     });
   } catch (error) {
     return NextResponse.json({ error: "internal error" }, { status: 500 });

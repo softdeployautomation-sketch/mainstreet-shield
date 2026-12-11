@@ -95,32 +95,34 @@ export default async function AssessmentsPage() {
             </p>
           </div>
         ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border bg-bg/50">
-                <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Program</th>
-                <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Source</th>
-                <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Status</th>
-                <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {assessments.map((a) => (
-                <tr key={a.id} className="border-b border-border/50">
-                  <td className="px-4 py-3 font-mono text-fg">{a.program.name}</td>
-                  <td className="px-4 py-3 font-mono text-fg-muted">{a.program.source}</td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${statusColors[a.status] || statusColors.proposed}`}>
-                      {a.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-fg-muted">
-                    {new Date(a.createdAt).toLocaleDateString()}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="min-w-[600px] w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-bg/50">
+                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Program</th>
+                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Source</th>
+                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Status</th>
+                  <th className="px-4 py-3 text-left text-xs font-mono font-bold text-fg-muted">Created</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {assessments.map((a) => (
+                  <tr key={a.id} className="border-b border-border/50">
+                    <td className="px-4 py-3 font-mono text-fg truncate">{a.program.name}</td>
+                    <td className="px-4 py-3 font-mono text-fg-muted truncate">{a.program.source}</td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-mono border ${statusColors[a.status] || statusColors.proposed}`}>
+                        {a.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-fg-muted whitespace-nowrap">
+                      {new Date(a.createdAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 

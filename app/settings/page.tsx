@@ -75,19 +75,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: { [
             <div className="flex justify-between">
               <dt className="text-fg-muted">Your referral link</dt>
               <dd className="font-mono text-sm break-all">
-                https://mainstreetmint.click/r/{referralLink.code}
+                https://mainstreetmint.sbs/r/{referralLink.code}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-fg-muted">Copy referral link</dt>
               <dd className="font-mono text-xs text-brand-600 dark:text-brand-400">
-                <CopyButton link={`https://mainstreetmint.click/r/${referralLink.code}`} label="Copy link" />
+                <CopyButton link={`https://mainstreetmint.sbs/r/${referralLink.code}`} label="Copy link" />
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-fg-muted">Share signup link</dt>
               <dd className="font-mono text-sm break-all">
-                https://mainstreetmint.click/signup?ref={referralLink.code}
+                https://mainstreetmint.sbs/signup?ref={referralLink.code}
               </dd>
             </div>
             <div className="flex justify-between">

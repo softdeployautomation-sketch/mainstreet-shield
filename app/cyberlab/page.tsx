@@ -57,7 +57,7 @@ export default async function CyberLabPage() {
               <div className="flex items-start gap-3">
                 <span className="text-xs font-mono text-fg-muted mt-0.5">[2]</span>
                 <div className="flex-1">
-                  <div className="text-xs font-mono text-fg mb-1">target: api.mainstreetmint.click</div>
+                  <div className="text-xs font-mono text-fg mb-1">target: api.mainstreetmint.sbs</div>
                   <div className="text-xs text-xs text-fg muted">nuclei -t cves/ -t misconfig/</div>
                   <div className="text-xs font-mono text-fg">CVE-2024-XXXX — medium</div>
                   <div className="text-xs font-mono text-fg">missing HSTS header</div>

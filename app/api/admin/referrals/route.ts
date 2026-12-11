@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   }
 
   const { referrerEmail } = await req.json();
-  const fallbackEmail = session?.email ?? "admin@mainstreetmint.click";
+  const fallbackEmail = session?.email ?? "admin@mainstreetmint.sbs";
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
 
   // Find or create the referrer user
@@ -35,8 +35,8 @@ export async function POST(req: Request) {
   if (!referrer) {
     referrer = await db.user.create({
       data: {
-        email: referrerEmail ?? "admin@mainstreetmint.click",
-        name: referrerEmail ?? "admin@mainstreetmint.click",
+        email: referrerEmail ?? "admin@mainstreetmint.sbs",
+        name: referrerEmail ?? "admin@mainstreetmint.sbs",
         role: "admin",
       },
     });
