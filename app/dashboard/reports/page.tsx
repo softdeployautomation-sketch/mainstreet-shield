@@ -4,15 +4,16 @@ import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { ReportsTable, type ReportTableRow } from "@/components/reports-table";
 
-interface ReportDocRow {
+interface ApiReportDoc {
   id: string;
   groupId: string;
-  groupName: string | null;
+  groupName?: string | null;
   title: string;
   version: number;
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export const metadata: Metadata = {
@@ -20,11 +21,6 @@ export const metadata: Metadata = {
 };
 
 export const dynamic = "force-dynamic";
-
-function formatDate(value: Date): string {
-  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return "—";
-  return value.toLocaleDateString();
-}
 
 export default async function ReportsPage() {
   const session = await getSession();
@@ -58,15 +54,15 @@ export default async function ReportsPage() {
       </section>
     );
   }
-  const data = await res.json();
-  const documents: ReportDocRow[] = (data.documents ?? []).map((d: any) => ({
-    id: d.id,
-    groupId: d.groupId,
-    groupName: d.groupName ?? null,
-    title: d.title,
-    version: d.version,
-    createdAt: d.createdAt ? new Date(d.createdAt) : new Date(0),
-    updatedAt: d.updatedAt ? new Date(d.updatedAt) : new Date(0),
+  const payload = (await res.json()) as { documents?: ApiReportDoc[] };
+  const documents: ReportTableRow[] = (payload.documents ?? []).map((doc) => ({
+    id: doc.id,
+    groupId: doc.groupId,
+    groupName: doc.groupName ?? null,
+    title: doc.title,
+    version: doc.version,
+    createdAt: doc.createdAt ?? new Date(0).toISOString(),
+    updatedAt: doc.updatedAt ?? new Date(0).toISOString(),
   }));
 
   return (
@@ -82,92 +78,10 @@ export default async function ReportsPage() {
           </Link>
         </div>
         <p className="text-sm text-fg-muted font-mono mb-6">
-          Scan reports and exported documents grouped by asset group.
+          Scan reports and exported documents grouped by asset group. Newest reports are shown first.
         </p>
-        {documents.length === 0 ? (
-          <div className="rounded-xl border border-border/50 bg-bg/50 p-8 text-center">
-            <p className="text-sm text-fg-muted font-mono">No report documents yet.</p>
-            <p className="text-xs text-fg-muted font-mono mt-2">
-              Create your first report from an asset group scan.
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-xl border border-border/50 bg-bg/50 overflow-x-auto">
-            <table className="min-w-[700px] w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-border/50">
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Title</th>
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Group</th>
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Version</th>
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Created</th>
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Updated</th>
-                  <th className="px-4 py-3 text-xs font-mono text-fg-muted">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {documents.map((d) => (
-                  <tr
-                    key={d.id}
-                    className="border-b border-border/50 hover:bg-bg/30 transition-colors"
-                  >
-                    <td className="px-4 py-3 font-mono text-fg truncate">
-                      <Link
-                        href={`/dashboard/reports/${d.id}`}
-                        className="text-brand-600 dark:text-brand-400 hover:underline"
-                      >
-                        {d.title}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      {d.groupName ?? "—"}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      v{d.version}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      {formatDate(d.createdAt)}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-fg-muted">
-                      {formatDate(d.updatedAt)}
-                    </td>
-                    <td className="px-4 py-3 font-mono whitespace-nowrap">
-                      <div className="flex items-center gap-3">
-                        <Link
-                          href={`/dashboard/reports/${d.id}`}
-                          className="text-xs text-severity-low hover:text-brand-300 underline"
-                        >
-                          Open
-                        </Link>
-                        <a
-                          href={`/api/mss/agent/report-documents/${d.id}/export?format=csv`}
-                          download
-                          className="text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 underline"
-                        >
-                          CSV
-                        </a>
-                        <a
-                          href={`/api/mss/agent/report-documents/${d.id}/export?format=doc`}
-                          download
-                          className="text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 underline"
-                        >
-                          DOC
-                        </a>
-                        <a
-                          href={`/api/mss/agent/report-documents/${d.id}/export?format=xlsx`}
-                          download
-                          className="text-xs text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 underline"
-                        >
-                          XLSX
-                        </a>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-    </div>
-  </section>
+        <ReportsTable documents={documents} />
+      </div>
+    </section>
   );
 }

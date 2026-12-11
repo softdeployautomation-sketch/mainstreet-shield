@@ -14,6 +14,7 @@ import { deleteSession, getSession, requirePasswordUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { assetTestStatus } from "@/lib/assets/status";
 import { DashboardRefresh } from "@/components/dashboard/dashboard-refresh";
+import { classifyWorkflow, isActiveByClass } from "@/lib/workflows/classify";
 
 export const metadata: Metadata = {
   title: "Dashboard — MainStreet Shield",
@@ -74,7 +75,11 @@ export default async function DashboardPage() {
         },
       },
       workflows: {
-        include: { steps: { orderBy: { order: "asc" } } },
+        include: {
+          steps: { orderBy: { order: "asc" } },
+          workflowTriggers: { select: { maxRuns: true } },
+          workflowRuns: { orderBy: { startedAt: "desc" }, take: 1, select: { status: true } },
+        },
         orderBy: { updatedAt: "desc" },
       },
     },
@@ -90,7 +95,11 @@ export default async function DashboardPage() {
   const testedAssets = assetRows.filter((a) => a.test.status === "tested").length;
   const untestedAssets = totalAssets - testedAssets;
   const coverage = totalAssets > 0 ? Math.round((testedAssets / totalAssets) * 100) : 0;
-  const activeWorkflows = workflows.filter((w: { status?: string | null }) => w.status === "active").length;
+  const activeWorkflows = workflows.filter((w) => {
+    const cls = classifyWorkflow({ id: w.id, workflowTriggers: w.workflowTriggers });
+    const lastRun = w.workflowRuns?.[0] ? { status: w.workflowRuns[0].status } : null;
+    return isActiveByClass(cls, lastRun);
+  }).length;
   const totalWorkflows = workflows.length;
   const canCreateVM = user?.tier === "5";
   const canRunAgents = user?.tier === "3" || user?.tier === "5";
