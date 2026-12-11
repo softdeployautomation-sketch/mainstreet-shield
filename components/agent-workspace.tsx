@@ -19,7 +19,15 @@ interface Terminal {
   sessionId?: string | null;
 }
 
-export function AgentWorkspace() {
+interface AgentWorkspaceProps {
+  initialSessionId?: string;
+  focusApprovalId?: string;
+}
+
+export function AgentWorkspace({
+  initialSessionId,
+  focusApprovalId,
+}: AgentWorkspaceProps = {}) {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [layout, setLayout] = useState<TerminalLayout>("side");
   const [isMobile, setIsMobile] = useState(false);
@@ -159,6 +167,8 @@ export function AgentWorkspace() {
           terminalOpen={terminalOpen}
           onToggleTerminal={() => setTerminalOpen((open) => !open)}
           onTerminalEvent={handleTerminalEvent}
+          initialSessionId={initialSessionId}
+          focusApprovalId={focusApprovalId}
         />
       </div>
 

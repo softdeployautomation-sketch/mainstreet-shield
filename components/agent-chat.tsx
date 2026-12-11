@@ -699,12 +699,16 @@ export interface AgentChatProps {
   terminalOpen?: boolean;
   onToggleTerminal?: () => void;
   onTerminalEvent?: (event: AgentTerminalEvent) => void;
+  initialSessionId?: string;
+  focusApprovalId?: string;
 }
 
 export function AgentChat({
   terminalOpen = false,
   onToggleTerminal,
   onTerminalEvent,
+  initialSessionId,
+  focusApprovalId,
 }: AgentChatProps = {}) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -728,6 +732,17 @@ export function AgentChat({
   // Set when the user explicitly starts a new chat, so the auto-load effect
   // doesn't immediately reopen the most recent conversation.
   const newChatRef = useRef(false);
+  // Approval banner state.
+  const [approvalNotification, setApprovalNotification] = useState<{
+    id: string;
+    action: string;
+    target: string;
+    risk: string;
+    details: string;
+    sessionId: string;
+  } | null>(null);
+  const [approvalDecided, setApprovalDecided] = useState<"approve" | "deny" | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   // WP1: scan_event bus subscription, tied to the open chat session.
   const eventSourceRef = useRef<EventSource | null>(null);
   const scanEventDedupeRef = useRef<Set<string>>(new Set());
@@ -791,27 +806,36 @@ export function AgentChat({
       // User clicked "New chat" — keep the empty conversation; only refresh the
       // session list, never auto-reopen the last one.
       if (newChatRef.current) return;
-      // Auto-load the most recent session on mount so conversations survive refresh.
-      // Preference: stored session (localStorage) > sessions from DB.
-      // If fetchSessions() failed (e.g. auth), stored session can still load directly.
-      const storedSession = typeof localStorage !== "undefined"
-        ? localStorage.getItem("mss_last_session")
-        : null;
+      // Preference: initialSessionId prop (from approval deep link) > stored
+      // session (localStorage) > most recent session from DB.
       let targetId: string | null = null;
       let targetTitle: string | null = null;
-      if (storedSession && !sessionId) {
-        const found = rows.find((s) => s.id === storedSession);
-        // Only auto-reopen if the stored session belongs to the current user.
-        // Prevents cross-account session leakage after logout/login.
+      if (initialSessionId && !sessionId) {
+        const found = rows.find((s) => s.id === initialSessionId);
         if (found) {
-          targetId = storedSession;
+          targetId = initialSessionId;
           targetTitle = found.title ?? null;
+          try {
+            typeof localStorage !== "undefined" &&
+              localStorage.setItem("mss_last_session", initialSessionId);
+          } catch {
+            // ignore storage errors
+          }
         }
-        // If stored session is not in the current user's list, leave targetId
-        // null so the user picks from their own session list or starts new.
-      } else if (!sessionId && rows.length > 0) {
-        targetId = rows[0].id;
-        targetTitle = rows[0].title ?? null;
+      } else {
+        const storedSession = typeof localStorage !== "undefined"
+          ? localStorage.getItem("mss_last_session")
+          : null;
+        if (storedSession) {
+          const found = rows.find((s) => s.id === storedSession);
+          if (found) {
+            targetId = storedSession;
+            targetTitle = found.title ?? null;
+          }
+        } else if (rows.length > 0) {
+          targetId = rows[0].id;
+          targetTitle = rows[0].title ?? null;
+        }
       }
       if (!cancelled && targetId) {
           setSessionId(targetId);
@@ -832,7 +856,7 @@ export function AgentChat({
       cancelled = true;
     })();
     return () => { cancelled = true; };
-  }, [fetchSessions, sessionId]);
+  }, [fetchSessions, sessionId, initialSessionId]);
 
   // --- fetch saved Cline modelId from settings -----------------------------
 
@@ -852,6 +876,38 @@ export function AgentChat({
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // --- approval banner: fetch the focused notification -----------------------
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!focusApprovalId || !sessionId) return;
+      try {
+        const res = await fetch(
+          `/api/notifications?status=pending`,
+          { credentials: "same-origin" },
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = data.items ?? [];
+        const n = items.find((item: { id: string }) => item.id === focusApprovalId);
+        if (!n) return;
+        const metadata = (n.metadata ?? {}) as Record<string, unknown>;
+        setApprovalNotification({
+          id: n.id,
+          action: String(metadata.action ?? ""),
+          target: String(metadata.target ?? ""),
+          risk: String(metadata.risk ?? ""),
+          details: String(metadata.details ?? n.body ?? ""),
+          sessionId: String(metadata.sessionId ?? ""),
+        });
+      } catch {
+        // swallow — banner will simply not appear
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [focusApprovalId, sessionId]);
 
   const newChat = useCallback(() => {
     newChatRef.current = true;
@@ -929,6 +985,53 @@ export function AgentChat({
       }
     },
     [sessionId],
+  );
+
+  // --- approval banner: approve / deny --------------------------------------
+
+  const handleApprovalDecision = useCallback(
+    async (decision: "approve" | "deny") => {
+      if (!approvalNotification) return;
+      setApprovalError(null);
+      try {
+        const res = await fetch(
+          `/api/mss/agent/approvals/${encodeURIComponent(approvalNotification.id)}/decide`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision }),
+          },
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setApprovalError(data.error || `Decision failed (${res.status})`);
+          return;
+        }
+        if (data.alreadyDecided) {
+          setApprovalDecided(decision);
+          return;
+        }
+        setApprovalDecided(decision);
+        if (decision === "approve" && data.resumed) {
+          try {
+            const res2 = await fetch(
+              `/api/mss/agent/sessions/${encodeURIComponent(approvalNotification.sessionId)}/messages`,
+              { credentials: "same-origin" },
+            );
+            if (res2.ok) {
+              const data2 = await res2.json();
+              setMessages(toMessages(data2));
+            }
+          } catch {
+            // keep current view; server will stream the resumed turn
+          }
+        }
+      } catch (err) {
+        setApprovalError(err instanceof Error ? err.message : "Decision failed");
+      }
+    },
+    [approvalNotification],
   );
 
   // --- file attach (A-0c) --------------------------------------------------
@@ -1845,6 +1948,94 @@ export function AgentChat({
 
   const sessionLabel = sessionTitle || (sessionId ? "Chat" : "Sessions");
 
+  // --- ApprovalBanner (Part D) ---------------------------------------------
+  // Renders above the message list when a deep link focuses a pending
+  // approval. Shows action/target/risk/details and Approve/Deny buttons.
+
+  function ApprovalBanner() {
+    if (!approvalNotification) return null;
+    const decided = approvalDecided !== null;
+    const isDeny = approvalDecided === "deny";
+
+    const handleApprove = () => void handleApprovalDecision("approve");
+    const handleDeny = () => void handleApprovalDecision("deny");
+
+    return (
+      <div
+        className={`rounded-xl border p-3 mb-4 text-sm ${
+          decided
+            ? isDeny
+              ? "border-severity-critical/30 bg-severity-critical/10 text-severity-critical/90"
+              : "border-severity-low/30 bg-severity-low/10 text-severity-low/90"
+            : "border-brand-600/30 bg-brand-900/20 text-brand-300"
+        }`}
+        role="alert"
+      >
+        <div className="flex items-start gap-2 mb-1">
+          <span className="font-mono font-bold text-xs uppercase tracking-wider">
+            Pending operator approval
+          </span>
+          {decided && (
+            <span className="ml-auto text-xs font-mono">
+              {isDeny ? "Denied" : "Approved — agent resuming…"}
+            </span>
+          )}
+        </div>
+        <div className="mb-2">
+          <div className="text-[10px] text-fg/70 mb-1">Action</div>
+          <div className="font-mono text-xs break-all">{approvalNotification.action}</div>
+        </div>
+        <div className="mb-2">
+          <div className="text-[10px] text-fg/70 mb-1">Target</div>
+          <div className="font-mono text-xs break-all">{approvalNotification.target}</div>
+        </div>
+        <div className="mb-2">
+          <div className="text-[10px] text-fg/70 mb-1">Risk</div>
+          <div className="font-mono text-xs">{approvalNotification.risk}</div>
+        </div>
+        {approvalNotification.details && (
+          <div className="mb-2">
+            <div className="text-[10px] text-fg/70 mb-1">Details</div>
+            <div className="rounded border border-border/50 bg-bg-subtle px-2 py-1 text-xs text-fg break-all max-w-full">
+              {approvalNotification.details}
+            </div>
+          </div>
+        )}
+        {decided ? (
+          <div className="text-xs font-mono mt-1">
+            {isDeny
+              ? "Action denied by operator. The agent will not proceed."
+              : "Action approved. The agent is resuming the session."}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 pt-2 border-t border-border/50">
+            <button
+              onClick={handleApprove}
+              disabled={decided}
+              className="rounded border border-severity-low/30 bg-severity-low/10 px-3 py-1.5 text-xs font-mono text-severity-low hover:bg-severity-low/20 disabled:opacity-60 disabled:cursor-not-allowed"
+              title="Approve and resume the agent"
+            >
+              Approve
+            </button>
+            <button
+              onClick={handleDeny}
+              disabled={decided}
+              className="rounded border border-severity-critical/30 bg-severity-critical/10 px-3 py-1.5 text-xs font-mono text-severity-critical hover:bg-severity-critical/20 disabled:opacity-60 disabled:cursor-not-allowed"
+              title="Deny the action"
+            >
+              Deny
+            </button>
+            {approvalError && (
+              <span className="ml-auto text-xs text-severity-critical font-mono">
+                {approvalError}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 mb-2 px-2">
@@ -1938,6 +2129,10 @@ export function AgentChat({
           onNewChat={newChat}
           onClose={() => setSessionsPanelOpen(false)}
         />
+      )}
+
+      {approvalNotification && approvalDecided === null && (
+        <ApprovalBanner />
       )}
 
       {/* Messages scroller — full-height, composer outside */}

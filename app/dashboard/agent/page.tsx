@@ -11,7 +11,12 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function AgentPage() {
+export default async function AgentPage(
+  searchParams: Promise<{ session?: string; approval?: string }>,
+) {
+  const { session: initialSessionId, approval: focusApprovalId } =
+    await searchParams;
+
   const session = await getSession();
   if (!session) redirect("/login");
 
@@ -70,7 +75,10 @@ export default async function AgentPage() {
         </p>
       </div>
 
-      <AgentWorkspace />
+      <AgentWorkspace
+        initialSessionId={initialSessionId ?? undefined}
+        focusApprovalId={focusApprovalId ?? undefined}
+      />
     </section>
   );
 }
