@@ -20,7 +20,8 @@ import { _sessionOwner } from "@/lib/clin/session-owner";
 import { resetClineSessionOwner } from "@/lib/clin/session-owner";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { sendEmail } from "@/lib/email";
+import { sendEmail, buildDeepLink, approvalRequestEmail, autonomousActionEmail, isHardStopAction } from "@/lib/email";
+import { getUserSettings } from "@/lib/settings";
 import { Prisma } from "@prisma/client";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { publishScanEvent } from "@/lib/mss/scan-events";
@@ -4257,7 +4258,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
 
     {
       name: "mss_send_email",
-      description: "Send an email via Resend. Input: { to, subject, body, html?, fromAgent?, type? }. Verifies user's company exists and emailEnabled preference. Creates a Notification row with channel 'email', sends via Resend, then updates status to sent/failed with timestamps. Returns { notificationId, status, sent }.",
+      description: "Send an email via Resend and record a Notification. Input: { to, subject, body, html?, fromAgent?, type?, sessionId?, deepLink?, workflowId?, runId? }. Default sender 'Mainstreet'; fromAgent → 'MSS Agent'. Sets sent/sentAt on success or failed/failedAt/error on failure. Skips if emailEnabled is false. Returns { notificationId, status, sent }.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4267,18 +4268,26 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
           html: { type: "string", description: "Optional HTML body" },
           fromAgent: { type: "boolean", description: "If true, sender name is 'MSS Agent'; otherwise 'Mainstreet' (default false)" },
           type: { type: "string", description: "Notification type (default 'workflow_approval')" },
+          sessionId: { type: "string", description: "Optional session id for deep-link context" },
+          deepLink: { type: "string", description: "Optional deep-link URL for the email" },
+          workflowId: { type: "string", description: "Optional workflow id" },
+          runId: { type: "string", description: "Optional workflow run id" },
         },
         required: ["to", "subject", "body"],
         additionalProperties: false,
       },
       execute: async (input: unknown) => {
-        const { to, subject, body, html, fromAgent = false, type = "workflow_approval" } = input as {
+        const { to, subject, body, html, fromAgent = false, type = "workflow_approval", sessionId, deepLink, workflowId, runId } = input as {
           to: string;
           subject: string;
           body: string;
           html?: string;
           fromAgent?: boolean;
           type?: string;
+          sessionId?: string;
+          deepLink?: string;
+          workflowId?: string;
+          runId?: string;
         };
         const company = await db.company.findUnique({ where: { userId } });
         if (!company) return { error: "company_not_found" };
@@ -4294,7 +4303,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
               status: "failed",
               subject,
               body: html ?? body,
-              metadata: { to, html, companyId: company.id, skipped: "email_disabled" },
+              metadata: { to, html, companyId: company.id, skipped: "email_disabled", sessionId, deepLink, workflowId, runId },
               error: "email_disabled",
             },
           });
@@ -4314,7 +4323,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
             status: "pending",
             subject,
             body: html ?? body,
-            metadata: { to, html, companyId: company.id, fromAgent },
+            metadata: { to, html, companyId: company.id, fromAgent, sessionId, deepLink, workflowId, runId },
           },
         });
 
@@ -4534,6 +4543,148 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
         if (!company) return { error: "company_not_found" };
         // Web research tool — agent uses this to learn correct tool usage before executing
         return { ok: true, query, note: "Research via web search on tool usage, payloads, and command syntax before execution" };
+      },
+    },
+    {
+      name: "mss_request_human_decision",
+      description: "Request a human decision before proceeding with an action that normally requires approval. Input: { action, target?, details, risk: 'low'|'medium'|'high', sessionId?, recordType?, recordId? }. Returns { mode: 'ask'|'autonomous', proceeded, notificationId?, approvalUrl? }. If mode is 'ask', the agent MUST STOP and wait for the operator to approve or deny. If mode is 'autonomous', the agent may proceed. Hard-stop actions always return mode 'ask' regardless of the autonomy setting.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: { type: "string", description: "The action the agent wants to take" },
+          target: { type: "string", description: "Optional target of the action" },
+          details: { type: "string", description: "Details about why the action needs approval" },
+          risk: { type: "string", enum: ["low", "medium", "high"], description: "Risk level: low, medium, or high (default: medium)" },
+          sessionId: { type: "string", description: "Optional session id; defaults to the active chat session" },
+          recordType: { type: "string", description: "Optional record type for deep-link context (e.g. 'assessment_plan')" },
+          recordId: { type: "string", description: "Optional record id for deep-link context" },
+        },
+        required: ["action", "details", "risk"],
+        additionalProperties: false,
+      },
+      execute: async (input: unknown) => {
+        const { action, target, details, risk = "medium", sessionId: inputSessionId, recordType, recordId } = input as {
+          action: string;
+          target?: string;
+          details: string;
+          risk?: "low" | "medium" | "high";
+          sessionId?: string;
+          recordType?: string;
+          recordId?: string;
+        };
+
+        let sid = sessionId;
+        if (inputSessionId && inputSessionId !== sessionId) {
+          const owned = await db.mssAgentSession.findUnique({
+            where: { id: inputSessionId },
+            select: { userId: true },
+          });
+          if (!owned || owned.userId !== userId) return { error: "session_not_found" };
+          sid = inputSessionId;
+        }
+        const userSettings = await getUserSettings(userId);
+        const autonomousEnabled = userSettings?.autonomousEnabled ?? false;
+
+        // Hard stops always require a human, even when autonomy is ON.
+        const isHardStop = isHardStopAction({ action, target, details, risk });
+        const effectiveAutonomous = autonomousEnabled && !isHardStop;
+
+        const userRow = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
+        const operatorEmail = userRow?.email;
+        if (!operatorEmail) return { error: "user_email_not_found" };
+
+        const baseUrl = (process.env.NEXTAUTH_URL ?? "https://mainstreetmint.sbs").replace(/\/$/, "");
+
+        // Create the notification first to obtain an id for the deep link.
+        const notification = await db.notification.create({
+          data: {
+            userId,
+            type: effectiveAutonomous ? "agent_autonomous_action" : "agent_approval_required",
+            channel: "email",
+            status: effectiveAutonomous ? "sent" : "pending",
+            subject: `MSS Agent: ${effectiveAutonomous ? "Autonomous action" : "Approval required"} — ${action}`,
+            body: details,
+            metadata: {
+              sessionId: sid,
+              action,
+              target,
+              risk,
+              deepLink: "",
+              approvalId: "",
+              recordType,
+              recordId,
+              autonomous: effectiveAutonomous,
+            },
+            ...(effectiveAutonomous ? { sentAt: new Date() } : {}),
+          },
+        });
+
+        const deepLink = buildDeepLink("/dashboard/agent", {
+          session: sid,
+          approval: notification.id,
+        });
+
+        // Persist the real deep link + approval id in metadata.
+        await db.notification.update({
+          where: { id: notification.id },
+          data: {
+            metadata: {
+              ...(notification.metadata as Record<string, unknown>),
+              deepLink,
+              approvalId: notification.id,
+            },
+          },
+        });
+
+        const emailBody = effectiveAutonomous
+          ? autonomousActionEmail({ action, target: target ?? "", details, risk, deepLink })
+          : approvalRequestEmail({ action, target: target ?? "", details, risk, deepLink });
+
+        if (!effectiveAutonomous) {
+          // OFF / hard stop: pending notification + approval-request email. Agent must STOP.
+          const email = await sendEmail({
+            to: operatorEmail,
+            fromAgent: true,
+            subject: `MSS Agent: Approval required for ${action}`,
+            html: emailBody,
+          });
+          if (!email.ok) {
+            // Keep the notification pending (the bell still surfaces it).
+            await db.notification.update({
+              where: { id: notification.id },
+              data: { error: email.error ?? "email_failed" },
+            });
+          }
+          return {
+            mode: "ask",
+            proceeded: false,
+            notificationId: notification.id,
+            approvalUrl: deepLink,
+          };
+        }
+
+        // ON: sent notification + FYI email. Agent proceeds.
+        const email = await sendEmail({
+          to: operatorEmail,
+          fromAgent: true,
+          subject: `MSS Agent: Autonomous action taken — ${action}`,
+          html: emailBody,
+        });
+        if (!email.ok) {
+          await db.notification.update({
+            where: { id: notification.id },
+            data: {
+              status: "failed",
+              failedAt: new Date(),
+              error: email.error ?? "email_failed",
+            },
+          });
+        }
+        return {
+          mode: "autonomous",
+          proceeded: true,
+          notificationId: notification.id,
+        };
       },
     },
   ];

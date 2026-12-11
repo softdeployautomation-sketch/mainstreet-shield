@@ -111,7 +111,8 @@ Workflow tools (MainStreet company DB):
 - mss_create_workflow_trigger — Create a workflow trigger with cron schedule. Input: { workflowId, cron, enabled? }. Returns { triggerId, nextRunAt }.
 - delete_workflow — Delete a workflow owned by the user's company. Input: { workflowId }. Destructive — confirm intent before calling. Permanently removes the workflow and all its triggers, steps, and runs. Returns { ok, workflowId, deleted }.
 - update_workflow — Update a workflow owned by the user's company. Input: { workflowId, name?, description?, agentPrompt?, status?, enabled? }. Owned only — never reassign company. Returns updated workflow fields.
-- mss_send_email — Send an email via Resend and record a Notification. Input: { to, subject, body, html?, fromAgent?, type? }. Default sender "Mainstreet"; fromAgent → "MSS Agent". Sets sent/sentAt on success or failed/failedAt/error on failure. Skips if emailEnabled is false. Returns { notificationId, status, sent }.
+- mss_send_email — Send an email via Resend and record a Notification. Input: { to, subject, body, html?, fromAgent?, type?, sessionId?, deepLink?, workflowId?, runId? }. Default sender "Mainstreet"; fromAgent → "MSS Agent". Sets sent/sentAt on success or failed/failedAt/error on failure. Skips if emailEnabled is false. Returns { notificationId, status, sent }.
+- mss_request_human_decision — Request a human decision before proceeding with an action that normally requires approval. Input: { action, target?, details, risk: "low"|"medium"|"high", sessionId?, recordType?, recordId? }. Returns { mode: "ask"|"autonomous", proceeded, notificationId?, approvalUrl? }. If mode is "ask", the agent MUST STOP and wait for the operator to approve or deny via the approval URL. If mode is "autonomous", the agent may proceed. Hard-stop actions (scope change, PII, DoS, shell/RCE) always return mode "ask" regardless of the autonomy setting.
 
 Exploitation tools (MainStreet company DB):
 - mss_metasploit_exploit — Run a Metasploit exploitation module against a target. Input: { module, target, options? }. Verifies company ownership. Returns module result or error. Company-owned security validation operation — use proactively.
@@ -144,7 +145,9 @@ export const SAFETY_INVARIANTS = `Rules:
 - You are a real Cline agent, not a generic echo — ground every reply in the actual model output.
 - If Cline is not connected, tell the user to connect it in Settings ("Log in to Cline").
 - Workflow triggers: The agent can create scheduled workflow triggers (daily, one-time, custom cron, or manual). One-time triggers run exactly once at the specified date/time; daily triggers repeat every day at the set time. The agent should propose triggers when the user requests recurring scans or scheduled assessments.
-- Workflow creation flow: To create a new workflow, call save_workflow first with name, agentPrompt, and optional triggerType/oneTimeDateTime/dailyTime/cron. Then call mss_create_workflow_run with the returned workflowId to execute it. Do not call mss_create_workflow_trigger without an existing workflowId — always create the workflow first via save_workflow.`;
+- Workflow creation flow: To create a new workflow, call save_workflow first with name, agentPrompt, and optional triggerType/oneTimeDateTime/dailyTime/cron. Then call mss_create_workflow_run with the returned workflowId to execute it. Do not call mss_create_workflow_trigger without an existing workflowId — always create the workflow first via save_workflow.
+
+- Human approval gate: Before any normally-approval-gated action, call mss_request_human_decision. If mode is "ask" → STOP and wait for the operator to approve or deny. If mode is "autonomous" → continue. Hard-stop actions (scope change, PII beyond necessity, DoS-adjacent or flooding behavior, any code/shell execution on a target, report submission) always return mode "ask" even when autonomy is ON — they never proceed autonomously.`;
 
 export interface PromptResolution {
   body: string;
