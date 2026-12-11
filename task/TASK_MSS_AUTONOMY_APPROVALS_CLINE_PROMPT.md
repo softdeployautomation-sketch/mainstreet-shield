@@ -1,6 +1,6 @@
 # TASK — MSS Agent Autonomy Toggle + Human Approvals (staged Cline prompt)
 
-Status: SCOPED (not yet implemented). Chat streaming/height regression is fixed separately
+Status: IMPLEMENTED (Parts A–E complete). Chat streaming/height regression is fixed separately
 (commit `fix(chat): coalesce streamed thinking/text ...`).
 App domain is **https://mainstreetmint.sbs** (use for absolute links). Email is sent from
 `noreply@instaweb.top` via Resend; only the display name changes ("Mainstreet" / "MSS Agent").
@@ -246,3 +246,35 @@ no-op; cross-user ids return 403/404.
 3. `feat(agent): human-decision tool + autonomy behavior + email templates`
 4. `feat(agent): approve/deny API + resume exact session + deep-link banner`
 5. `test+docs: autonomy/approvals coverage + migration`
+
+---
+
+## 11. Runbook (operator-facing)
+
+### Deployment / migration
+The migration `prisma/migrations/20261211075633_add_autonomous_enabled/migration.sql` adds
+`autonomousEnabled BOOLEAN NOT NULL DEFAULT false` to `UserSettings`. It is committed but **not**
+applied to production.
+
+Operator must choose one:
+- **Option 1 (manual):** Run `npx prisma migrate deploy` on the VPS after taking a DB backup.
+- **Option 2 (workflow):** Add a guarded `npx prisma migrate deploy` step to
+  `.github/workflows/deploy.yml` (only in the VPS restart block, gated on manual approval).
+
+Do not run migrations silently as part of this task.
+
+### Live verification on https://mainstreetmint.sbs
+1. **Toggle persists:** Go to `/settings`, toggle "Agent autonomy" ON/OFF, reload page, value survives.
+2. **Defaults OFF:** New users / fresh settings rows have `autonomousEnabled = false`.
+3. **OFF behavior:** Trigger an agent action → pending `Notification` (`agent_approval_required`) +
+   email sent → bell badge appears → Review deep link opens exact session → Approve resumes session,
+   Deny stops it → replay is a no-op → cross-user 403/404.
+4. **ON behavior:** Trigger an agent action → sent `Notification` (`agent_autonomous_action`) +
+   FYI email → agent proceeds without waiting.
+5. **Hard stops:** Even with autonomy ON, scope-change / PII / DoS / shell-RCE / report-submission
+   actions return `mode:"ask"` and create a pending approval notification.
+6. **Build/checks:** `npx tsc --noEmit` clean, `npm run build` clean, targeted tests pass.
+
+### Rollback
+- Revert the `autonomousEnabled` column via `ALTER TABLE "UserSettings" DROP COLUMN "autonomousEnabled";`
+- Revert code to the pre-Part-A commit; no data loss (column is additive, default false).
