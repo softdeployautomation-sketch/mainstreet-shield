@@ -10,6 +10,7 @@ const settingsSchema = z.object({
   clineApiKey: z.string().min(1).optional(),
   clineModelId: z.string().min(1).optional(),
   clineApiEndpoint: z.string().url().optional().nullable(),
+  autonomousEnabled: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -26,6 +27,7 @@ export async function GET() {
           clineApiKeyEnc: settings.clineApiKeyEnc ? "set" : null,
           clineModelId: settings.clineModelId,
           clineApiEndpoint: settings.clineApiEndpoint,
+          autonomousEnabled: settings.autonomousEnabled,
         }
       : null,
   });
@@ -61,6 +63,7 @@ export async function POST(req: Request) {
     clineApiKey: parsed.data.clineApiKey,
     clineModelId: parsed.data.clineModelId,
     clineApiEndpoint: parsed.data.clineApiEndpoint ?? null,
+    autonomousEnabled: parsed.data.autonomousEnabled,
   });
 
   return NextResponse.json({ ok: true });

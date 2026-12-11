@@ -2,10 +2,12 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getUserSettings } from "@/lib/settings";
 import { getUserReferralLink } from "@/lib/referral";
 import CopyButton from "@/components/CopyButton";
 import { DeleteAccountForm } from "@/components/delete-account-form";
 import { ClineSettingsCard } from "@/components/cline-settings-card";
+import { AutonomyToggle } from "@/components/autonomy-toggle";
 import { AdminPromptEditor } from "@/components/admin-prompt-editor";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +22,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: { [
   });
 
   if (!user) redirect("/login");
+
+  const settings = await getUserSettings(session.userId);
 
   const tierLabels: Record<string, string> = {
     "1": "Tier 1 - Explorer",
@@ -142,6 +146,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: { [
               Configure your Cline API key to use the MSS Agent. Tier 3+ required.
             </p>
             <ClineSettingsCard settings={null} />
+          </div>
+        )}
+
+        {/* Agent Autonomy toggle (Tier 3+) */}
+        {user.tier >= "3" && (
+          <div className="mt-8">
+            <AutonomyToggle enabled={Boolean(settings?.autonomousEnabled)} />
           </div>
         )}
 

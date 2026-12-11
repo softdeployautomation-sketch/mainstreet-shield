@@ -444,6 +444,7 @@ model UserSettings {
   clineApiKeyEnc  String?  // AES-GCM encrypted Cline API key
   clineModelId    String?
   clineApiEndpoint String?
+  autonomousEnabled Boolean @default(false) // MSS Agent autonomy toggle
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

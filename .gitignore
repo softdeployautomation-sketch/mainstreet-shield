@@ -26,7 +26,7 @@ yarn-error.log*
 .env.*.local
 
 # Prisma
-prisma/migrations/
+# Migration folders are tracked so `prisma migrate deploy` can run in production.
 
 # vercel
 .vercel
