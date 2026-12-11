@@ -2123,7 +2123,7 @@ export function AgentChat({
       {/* Session switcher panel (A-0d) */}
       {sessionsPanelOpen && (
         <SessionMenu
-          sessions={sessions}
+          sessions={sessions.filter((s) => !s.title?.startsWith("Workflow run "))}
           activeSessionId={sessionId}
           onSelect={switchSession}
           onNewChat={newChat}

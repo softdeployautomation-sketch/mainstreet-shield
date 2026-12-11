@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { formatTime12, parseTimeToHHMM } from "@/lib/workflows/cron";
 
 /**
  * F-3 — New workflow form.
@@ -19,7 +20,7 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
   const [agentPrompt, setAgentPrompt] = useState("");
   const [status, setStatus] = useState<"draft" | "active">("draft");
   const [triggerType, setTriggerType] = useState<"daily" | "one_time" | "custom" | "manual">("manual");
-  const [dailyTime, setDailyTime] = useState("08:00");
+  const [dailyTime, setDailyTime] = useState("12:00");
   const [oneTimeDateTime, setOneTimeDateTime] = useState("");
   const [customCron, setCustomCron] = useState("");
   const [enabled, setEnabled] = useState(true);
@@ -86,6 +87,8 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
       setSubmitting(false);
     }
   }
+
+  const dailyTimePreview = parseTimeToHHMM(dailyTime);
 
   return (
     <div className="flex flex-col h-full gap-4 p-4">
@@ -195,6 +198,11 @@ export function WorkflowForm({ companyId, userId }: { companyId: string; userId:
               onChange={(e) => setDailyTime(e.target.value)}
               className="w-48 rounded border border-input bg-bg px-3 py-2 text-sm text-fg focus:ring-2 focus:ring-brand-400"
             />
+            {dailyTimePreview && (
+              <p className="mt-1 text-xs font-mono text-fg-muted">
+                Runs daily at {formatTime12(dailyTimePreview.hours, dailyTimePreview.minutes)}
+              </p>
+            )}
           </div>
         )}
 

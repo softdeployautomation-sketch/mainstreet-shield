@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { describeCron } from "@/lib/workflows/cron";
+import { describeCron, formatTime12, parseCron, parseTimeToHHMM } from "@/lib/workflows/cron";
 
 interface WorkflowStep {
   id?: string;
@@ -49,7 +49,22 @@ function formatDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString();
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function toLocalDateTimeInput(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
 function runDotClass(status: string): string {
@@ -71,6 +86,18 @@ export default function WorkflowDetailPage() {
   const [editSteps, setEditSteps] = useState<WorkflowStep[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Schedule editor state (12-hour picker; converted to 24h on save).
+  const [scheduleEditing, setScheduleEditing] = useState(false);
+  const [scheduleType, setScheduleType] = useState<"daily" | "one_time" | "custom" | "manual">("manual");
+  const [schedHour, setSchedHour] = useState(12);
+  const [schedMinute, setSchedMinute] = useState(0);
+  const [schedMeridiem, setSchedMeridiem] = useState<"AM" | "PM">("PM");
+  const [schedDateTime, setSchedDateTime] = useState("");
+  const [schedCron, setSchedCron] = useState("10 12 * * *");
+  const [schedEnabled, setSchedEnabled] = useState(true);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleError, setScheduleError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -172,6 +199,101 @@ export default function WorkflowDetailPage() {
     setError("");
   };
 
+  const startScheduleEdit = () => {
+    if (!workflow) return;
+    const trigger = workflow.workflowTriggers[0];
+    setScheduleError("");
+    setScheduleEditing(true);
+    if (!trigger) {
+      setScheduleType("manual");
+      setSchedEnabled(true);
+      return;
+    }
+    setSchedEnabled(trigger.enabled);
+    if (trigger.maxRuns === 1) {
+      setScheduleType("one_time");
+      if (trigger.nextRunAt) {
+        const d = new Date(trigger.nextRunAt);
+        if (!Number.isNaN(d.getTime())) setSchedDateTime(toLocalDateTimeInput(d));
+      }
+      return;
+    }
+    const parsed = parseCron(trigger.cron);
+    if (parsed && parsed.minutes.length === 1 && parsed.hours.length === 1) {
+      const hour = parsed.hours[0];
+      setScheduleType("daily");
+      setSchedHour(hour % 12 === 0 ? 12 : hour % 12);
+      setSchedMinute(parsed.minutes[0]);
+      setSchedMeridiem(hour < 12 ? "AM" : "PM");
+      return;
+    }
+    setScheduleType("custom");
+    setSchedCron(trigger.cron);
+  };
+
+  const handleScheduleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workflow) return;
+    setScheduleSaving(true);
+    setScheduleError("");
+    try {
+      const schedule: Record<string, unknown> = {
+        triggerType: scheduleType,
+        enabled: schedEnabled,
+      };
+      if (scheduleType === "daily") {
+        const hour24 =
+          schedMeridiem === "AM"
+            ? schedHour === 12
+              ? 0
+              : schedHour
+            : schedHour === 12
+              ? 12
+              : schedHour + 12;
+        schedule.dailyTime = `${pad2(hour24)}:${pad2(schedMinute)}`;
+      } else if (scheduleType === "one_time") {
+        if (!schedDateTime) {
+          setScheduleError("Pick a date and time.");
+          return;
+        }
+        const dt = new Date(schedDateTime);
+        if (Number.isNaN(dt.getTime()) || dt <= new Date()) {
+          setScheduleError("Pick a future date and time.");
+          return;
+        }
+        schedule.oneTimeDateTime = dt.toISOString();
+      } else if (scheduleType === "custom") {
+        if (!schedCron.trim()) {
+          setScheduleError("Enter a cron expression.");
+          return;
+        }
+        schedule.cron = schedCron.trim();
+      }
+
+      const res = await fetch(`/api/workflows/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ schedule }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save schedule");
+
+      const fetchRes = await fetch(`/api/workflows/${encodeURIComponent(id)}`, {
+        credentials: "same-origin",
+      });
+      if (fetchRes.ok) {
+        const fresh = await fetchRes.json();
+        setWorkflow(fresh.workflow);
+      }
+      setScheduleEditing(false);
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : "Failed to save schedule");
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
   const handleAddStep = () => {
     setEditSteps([...editSteps, { name: "", tool: undefined, target: undefined }]);
   };
@@ -243,11 +365,165 @@ export default function WorkflowDetailPage() {
     </div>
   );
 
+  const scheduleHour24 =
+    schedMeridiem === "AM"
+      ? schedHour === 12 ? 0 : schedHour
+      : schedHour === 12 ? 12 : schedHour + 12;
+
+  const schedulePreview =
+    scheduleType === "daily"
+      ? `Runs daily at ${formatTime12(scheduleHour24, schedMinute)}`
+      : scheduleType === "one_time"
+        ? schedDateTime && !Number.isNaN(new Date(schedDateTime).getTime())
+          ? `Runs once at ${new Date(schedDateTime).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", hour12: true })}`
+          : "Pick a date and time."
+        : scheduleType === "custom"
+          ? `Custom schedule: ${schedCron || "(none)"}`
+          : "Manual only — no schedule.";
+
   const triggerPanel = (
     <div className="border-t border-border/50 pt-6 mt-6">
-      <h2 className="text-sm font-mono text-fg-muted uppercase tracking-wider mb-2">
-        {workflow.workflowTriggers.length > 0 ? "Triggers" : "Manual only"}
-      </h2>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-sm font-mono text-fg-muted uppercase tracking-wider">
+          {workflow.workflowTriggers.length > 0 ? "Triggers" : "Manual only"}
+        </h2>
+        {!scheduleEditing && (
+          <button
+            type="button"
+            onClick={startScheduleEdit}
+            className="rounded border border-border bg-bg-elevated px-3 py-1.5 text-xs font-mono text-fg hover:bg-bg"
+          >
+            Edit schedule
+          </button>
+        )}
+      </div>
+
+      {scheduleEditing && (
+        <form
+          onSubmit={handleScheduleSave}
+          className="mb-4 space-y-3 rounded-lg border border-brand-600/30 bg-bg p-4"
+        >
+          <div>
+            <label className="mb-1 block text-xs font-mono text-fg-muted">Schedule type</label>
+            <select
+              value={scheduleType}
+              onChange={(e) => setScheduleType(e.target.value as "daily" | "one_time" | "custom" | "manual")}
+              className="w-full rounded border border-border bg-bg px-3 py-2 text-sm font-mono text-fg"
+            >
+              <option value="daily">Daily (12-hour clock)</option>
+              <option value="one_time">One time</option>
+              <option value="custom">Custom cron</option>
+              <option value="manual">Manual only</option>
+            </select>
+          </div>
+
+          {scheduleType === "daily" && (
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-mono text-fg-muted">Hour</label>
+                <select
+                  value={schedHour}
+                  onChange={(e) => setSchedHour(Number(e.target.value))}
+                  className="rounded border border-border bg-bg px-2 py-2 text-sm font-mono text-fg"
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((h) => (
+                    <option key={h} value={h}>{h}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-mono text-fg-muted">Minute</label>
+                <select
+                  value={schedMinute}
+                  onChange={(e) => setSchedMinute(Number(e.target.value))}
+                  className="rounded border border-border bg-bg px-2 py-2 text-sm font-mono text-fg"
+                >
+                  {Array.from({ length: 60 }, (_, i) => i).map((m) => (
+                    <option key={m} value={m}>{pad2(m)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-mono text-fg-muted">AM/PM</label>
+                <select
+                  value={schedMeridiem}
+                  onChange={(e) => setSchedMeridiem(e.target.value as "AM" | "PM")}
+                  className="rounded border border-border bg-bg px-2 py-2 text-sm font-mono text-fg"
+                >
+                  <option value="AM">AM</option>
+                  <option value="PM">PM</option>
+                </select>
+              </div>
+              <p className="pb-2 text-xs font-mono text-brand-600 dark:text-brand-400">{schedulePreview}</p>
+            </div>
+          )}
+
+          {scheduleType === "one_time" && (
+            <div>
+              <label className="mb-1 block text-xs font-mono text-fg-muted">Run once at</label>
+              <input
+                type="datetime-local"
+                value={schedDateTime}
+                onChange={(e) => setSchedDateTime(e.target.value)}
+                className="w-full rounded border border-border bg-bg px-3 py-2 text-sm font-mono text-fg"
+              />
+              <p className="mt-1 text-xs font-mono text-brand-600 dark:text-brand-400">{schedulePreview}</p>
+            </div>
+          )}
+
+          {scheduleType === "custom" && (
+            <div>
+              <label className="mb-1 block text-xs font-mono text-fg-muted">Cron (5-field)</label>
+              <input
+                type="text"
+                value={schedCron}
+                onChange={(e) => setSchedCron(e.target.value)}
+                placeholder="10 12 * * *"
+                className="w-full rounded border border-border bg-bg px-3 py-2 text-sm font-mono text-fg"
+              />
+              <p className="mt-1 text-xs font-mono text-fg-muted">
+                Example: <span className="text-fg">10 12 * * *</span> = daily at 12:10 PM.
+              </p>
+            </div>
+          )}
+
+          <label className="flex items-center gap-2 text-xs font-mono text-fg-muted">
+            <input
+              type="checkbox"
+              checked={schedEnabled}
+              onChange={(e) => setSchedEnabled(e.target.checked)}
+            />
+            Enabled
+          </label>
+
+          <p className="text-[11px] font-mono text-fg-muted">
+            Times use the server timezone (Europe/Berlin, currently UTC+1 — same as your Mac in winter).
+          </p>
+
+          {scheduleError && <p className="text-xs font-mono text-severity-critical">{scheduleError}</p>}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={scheduleSaving}
+              className="rounded border border-brand-600 bg-brand-600 px-3 py-1.5 text-xs font-mono font-bold text-white hover:bg-brand-500 disabled:opacity-60"
+            >
+              {scheduleSaving ? "Saving…" : "Save schedule"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScheduleEditing(false);
+                setScheduleError("");
+              }}
+              className="rounded border border-border bg-bg-elevated px-3 py-1.5 text-xs font-mono text-fg hover:bg-bg"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
       {workflow.workflowTriggers.length === 0 ? (
         <p className="text-sm text-fg-muted">
           No scheduled triggers. This workflow runs only when triggered manually.
@@ -315,7 +591,7 @@ export default function WorkflowDetailPage() {
               </div>
               {run.sessionId ? (
                 <Link
-                  href={`/agent?session=${encodeURIComponent(run.sessionId)}`}
+                  href={`/dashboard/agent?session=${encodeURIComponent(run.sessionId)}`}
                   className="text-xs font-mono text-brand-600 hover:text-brand-400"
                 >
                   chat →

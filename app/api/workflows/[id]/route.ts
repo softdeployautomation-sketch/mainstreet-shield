@@ -1,14 +1,24 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession, requirePasswordUser } from "@/lib/auth";
+import { applyWorkflowSchedule } from "@/lib/workflows/schedule";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
+
+const scheduleSchema = z.object({
+  triggerType: z.enum(["daily", "one_time", "custom", "manual"]).optional(),
+  dailyTime: z.string().optional(),
+  oneTimeDateTime: z.string().optional(),
+  cron: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
 
 const patchSchema = z.object({
   name: z.string().min(1).optional(),
   description: z.string().nullable().optional(),
   status: z.enum(["draft", "active", "completed", "archived"]).optional(),
+  schedule: scheduleSchema.optional(),
   steps: z
     .array(
       z.object({
@@ -94,6 +104,15 @@ export async function PATCH(
   const data = parsed.data;
   if (Object.keys(data).length === 0) {
     return NextResponse.json({ error: "nothing to update" }, { status: 400 });
+  }
+
+  // Schedule edit (daily / one-time / custom / manual) — validated and applied
+  // before the workflow fields so a bad schedule leaves the workflow untouched.
+  if (data.schedule) {
+    const result = await applyWorkflowSchedule(id, data.schedule);
+    if ("error" in result) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    }
   }
 
   const workflow = await db.$transaction(async (tx) => {

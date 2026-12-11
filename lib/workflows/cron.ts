@@ -145,6 +145,50 @@ function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
+/** Format an hour/minute pair as a 12-hour clock string, e.g. "12:10 PM". */
+export function formatTime12(hours: number, minutes: number): string {
+  const suffix = hours < 12 ? "AM" : "PM";
+  const h12 = hours % 12 === 0 ? 12 : hours % 12;
+  return `${h12}:${pad(minutes)} ${suffix}`;
+}
+
+/**
+ * Parse a human time string into a 24-hour { hours, minutes } pair.
+ * Accepts both 24-hour ("13:05", "9:05") and 12-hour ("1:05 PM", "1 PM",
+ * "12:10am") forms. Returns null when the input is not a valid time.
+ */
+export function parseTimeToHHMM(input: string): { hours: number; minutes: number } | null {
+  if (typeof input !== "string") return null;
+  const raw = input.trim();
+  if (!raw) return null;
+
+  const twelve = raw.match(/^(\d{1,2})(?::(\d{1,2}))?\s*([ap])\.?m\.?$/i);
+  if (twelve) {
+    let hours = Number(twelve[1]);
+    const minutes = twelve[2] ? Number(twelve[2]) : 0;
+    if (hours < 1 || hours > 12 || minutes < 0 || minutes > 59) return null;
+    if (twelve[3].toLowerCase() === "a") {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+    return { hours, minutes };
+  }
+
+  const twentyFour = raw.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!twentyFour) return null;
+  const hours = Number(twentyFour[1]);
+  const minutes = Number(twentyFour[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return { hours, minutes };
+}
+
+/** Convert a time string to a 12-hour display string, or null if invalid. */
+export function timeTo12(input: string): string | null {
+  const parsed = parseTimeToHHMM(input);
+  return parsed ? formatTime12(parsed.hours, parsed.minutes) : null;
+}
+
 export function describeCron(cron: string): string {
   const fields = parseCron(cron);
   if (!fields) return cron;
@@ -155,7 +199,7 @@ export function describeCron(cron: string): string {
   const everyDow = isFullRange(daysOfWeek, 0, 6);
 
   if (minutes.length === 1 && hours.length === 1) {
-    const time = `${pad(hours[0])}:${pad(minutes[0])}`;
+    const time = formatTime12(hours[0], minutes[0]);
     if (everyDay && everyMonth && everyDow) return `Daily at ${time}`;
     if (everyDay && everyMonth && daysOfWeek.length === 1) {
       return `Weekly on ${DOW_LABELS[daysOfWeek[0]]} at ${time}`;

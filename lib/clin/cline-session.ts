@@ -22,6 +22,7 @@ import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { sendEmail, buildDeepLink, approvalRequestEmail, autonomousActionEmail, isHardStopAction } from "@/lib/email";
 import { getUserSettings } from "@/lib/settings";
+import { applyWorkflowSchedule } from "@/lib/workflows/schedule";
 import { Prisma } from "@prisma/client";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { publishScanEvent } from "@/lib/mss/scan-events";
@@ -3204,7 +3205,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
           description: { type: "string", description: "Optional description" },
           agentPrompt: { type: "string", description: "Agent prompt for scheduled runs" },
           triggerType: { type: "string", description: "daily | one_time | custom | manual" },
-          dailyTime: { type: "string", description: "HH:MM for daily trigger" },
+          dailyTime: { type: "string", description: "Daily time: 'HH:MM' (24h) or 'h:mm AM/PM'" },
           oneTimeDateTime: { type: "string", description: "ISO datetime for one-time trigger" },
           cron: { type: "string", description: "5-field cron for custom trigger" },
           enabled: { type: "boolean", description: "Whether trigger is enabled (default true)" },
@@ -3242,7 +3243,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
         const company = await db.company.findUnique({ where: { userId } });
         if (!company) return { error: "company_not_found" };
 
-        const { parseCron, nextRunAt } = await import("@/lib/workflows/cron");
+        const { parseCron, nextRunAt, parseTimeToHHMM } = await import("@/lib/workflows/cron");
         const now = new Date();
 
         let computedCron: string | null = null;
@@ -3250,8 +3251,9 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
         let triggerNextRunAt: Date | null = null;
 
         if (triggerType === "daily" && dailyTime) {
-          const [hh, mm] = dailyTime.split(":").map(Number);
-          computedCron = `${mm ?? 0} ${hh ?? 0} * * *`;
+          const parsed = parseTimeToHHMM(dailyTime);
+          if (!parsed) return { error: "invalid_daily_time" };
+          computedCron = `${parsed.minutes} ${parsed.hours} * * *`;
         } else if (triggerType === "one_time" && oneTimeDateTime) {
           const dt = new Date(oneTimeDateTime);
           if (isNaN(dt.getTime()) || dt <= now) return { error: "one_time_date_not_future" };
@@ -4196,7 +4198,7 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
 
     {
       name: "update_workflow",
-      description: "Update a workflow owned by the user's company. Input: { workflowId, name?, description?, agentPrompt?, status?, enabled? }. Owned only — never reassign company. Verifies ownership (C1). Returns updated workflow fields.",
+      description: "Update a workflow owned by the user's company. Input: { workflowId, name?, description?, agentPrompt?, status?, enabled?, triggerType? (daily|one_time|custom|manual), dailyTime?, oneTimeDateTime?, cron? }. Schedule fields may be supplied to reschedule: dailyTime accepts 'HH:MM' (24h) or 'h:mm AM/PM'; oneTimeDateTime is ISO; cron is 5-field. triggerType 'manual' removes the schedule. Owned only — never reassign company. Verifies ownership (C1). Returns updated workflow fields + triggers.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4206,18 +4208,37 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
           agentPrompt: { type: "string", description: "New agent prompt" },
           status: { type: "string", description: "New status (draft | active | completed | archived)" },
           enabled: { type: "boolean", description: "Whether the workflow trigger is enabled" },
+          triggerType: { type: "string", description: "Schedule type: daily | one_time | custom | manual" },
+          dailyTime: { type: "string", description: "Daily time: 'HH:MM' (24h) or 'h:mm AM/PM'" },
+          oneTimeDateTime: { type: "string", description: "One-time ISO datetime (must be in the future)" },
+          cron: { type: "string", description: "5-field cron for a custom schedule" },
         },
         required: ["workflowId"],
         additionalProperties: false,
       },
       execute: async (input: unknown) => {
-        const { workflowId, name, description, agentPrompt, status, enabled } = input as {
+        const {
+          workflowId,
+          name,
+          description,
+          agentPrompt,
+          status,
+          enabled,
+          triggerType,
+          dailyTime,
+          oneTimeDateTime,
+          cron,
+        } = input as {
           workflowId: string;
           name?: string;
           description?: string;
           agentPrompt?: string;
           status?: string;
           enabled?: boolean;
+          triggerType?: "daily" | "one_time" | "custom" | "manual";
+          dailyTime?: string;
+          oneTimeDateTime?: string;
+          cron?: string;
         };
         const company = await db.company.findUnique({ where: { userId } });
         if (!company) return { error: "company_not_found" };
@@ -4235,22 +4256,46 @@ export function mssTools(userId: string, sessionId: string): AgentTool[] {
           },
         });
 
-        if (enabled !== undefined) {
-          await db.workflowTrigger.updateMany({
-            where: { workflowId },
-            data: { enabled },
+        if (
+          triggerType !== undefined ||
+          dailyTime !== undefined ||
+          oneTimeDateTime !== undefined ||
+          cron !== undefined ||
+          enabled !== undefined
+        ) {
+          const scheduleResult = await applyWorkflowSchedule(workflowId, {
+            ...(triggerType !== undefined ? { triggerType } : {}),
+            ...(dailyTime !== undefined ? { dailyTime } : {}),
+            ...(oneTimeDateTime !== undefined ? { oneTimeDateTime } : {}),
+            ...(cron !== undefined ? { cron } : {}),
+            ...(enabled !== undefined ? { enabled } : {}),
           });
+          if ("error" in scheduleResult) return { error: scheduleResult.error };
         }
+
+        const [fresh, triggers] = await Promise.all([
+          db.workflow.findUnique({ where: { id: workflowId } }),
+          db.workflowTrigger.findMany({ where: { workflowId }, orderBy: { id: "asc" } }),
+        ]);
 
         return {
           ok: true,
           workflow: {
-            id: updated.id,
-            name: updated.name,
-            description: updated.description,
-            agentPrompt: updated.agentPrompt,
-            status: updated.status,
+            id: fresh?.id ?? updated.id,
+            name: fresh?.name ?? updated.name,
+            description: fresh?.description ?? updated.description,
+            agentPrompt: fresh?.agentPrompt ?? updated.agentPrompt,
+            status: fresh?.status ?? updated.status,
             enabled,
+            triggers: triggers.map((t) => ({
+              id: t.id,
+              cron: t.cron,
+              enabled: t.enabled,
+              nextRunAt: t.nextRunAt,
+              lastRunAt: t.lastRunAt,
+              runsDone: t.runsDone,
+              maxRuns: t.maxRuns,
+            })),
           },
         };
       },
