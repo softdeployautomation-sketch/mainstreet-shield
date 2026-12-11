@@ -302,6 +302,31 @@ interface SessionRow {
   startedAt: string;
 }
 
+interface SessionUsage {
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    totalCost?: number;
+  };
+  aggregateUsage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    totalCost?: number;
+  };
+  contextTokens?: number;
+  contextWindow?: number;
+}
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(Math.round(value));
+}
+
 // The model streams one assistant turn as many interleaved text/thinking
 // segments. Merge each run of text+thinking between tool/action boundaries
 // into a single thinking block and a single text block, so a turn renders as
@@ -713,6 +738,10 @@ export function AgentChat({
   const [messages, setMessages] = useState<Message[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [usage, setUsage] = useState<SessionUsage | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [compactNotice, setCompactNotice] = useState<string | null>(null);
+  const [compactError, setCompactError] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
@@ -798,6 +827,35 @@ export function AgentChat({
       return [];
     }
   }, []);
+
+  const fetchUsage = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(
+        `/api/mss/agent/sessions/${encodeURIComponent(id)}/usage`,
+        { credentials: "same-origin" },
+      );
+      if (!res.ok) {
+        setUsage(null);
+        return;
+      }
+      const data = (await res.json()) as SessionUsage;
+      setUsage(data);
+    } catch {
+      setUsage(null);
+    }
+  }, []);
+
+  // Refresh usage when switching sessions and whenever a turn finishes.
+  useEffect(() => {
+    setCompactNotice(null);
+    setCompactError(null);
+    if (!sessionId) {
+      setUsage(null);
+      return;
+    }
+    if (sending) return;
+    void fetchUsage(sessionId);
+  }, [sessionId, sending, fetchUsage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1772,6 +1830,30 @@ export function AgentChat({
     }
   }, [sending, sessionId, pendingFiles, modelId, sessionTitle, executeAgentAction, confirmAgentAction, cancelAgentAction, onTerminalEvent, scrollBottom]);
 
+  const compactSession = useCallback(async () => {
+    if (!sessionId || sending || compacting) return;
+    setCompacting(true);
+    setCompactNotice(null);
+    setCompactError(null);
+    try {
+      const res = await fetch(
+        `/api/mss/agent/sessions/${encodeURIComponent(sessionId)}/compact`,
+        { method: "POST", credentials: "same-origin" },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.compacted !== true) {
+        setCompactError(data.error || `Compaction failed (${res.status})`);
+        return;
+      }
+      setCompactNotice("Context compacted");
+      await fetchUsage(sessionId);
+    } catch (err) {
+      setCompactError(err instanceof Error ? err.message : "Compaction failed");
+    } finally {
+      setCompacting(false);
+    }
+  }, [sessionId, sending, compacting, fetchUsage]);
+
   const handleScroll = useCallback(() => {
     if (!endRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = endRef.current;
@@ -2102,21 +2184,44 @@ export function AgentChat({
             clear
           </button>
         )}
-{/* Context usage meter (A-0e) -- shows real SDK usage when available */}
+{/* Context usage meter (A-0e) -- real SDK usage/context when available */}
       <div className="flex items-center gap-2 px-2 text-xs text-fg-muted">
         <span>Ctx: </span>
-        <span id="usage-meter" className="font-mono">
-          {sessionId ? "session-" + sessionId.slice(-8) : "no session"}
+        <span
+          id="usage-meter"
+          className="font-mono"
+          title={
+            usage
+              ? `input ${formatTokenCount(usage.aggregateUsage?.inputTokens ?? usage.usage?.inputTokens ?? 0)} · output ${formatTokenCount(usage.aggregateUsage?.outputTokens ?? usage.usage?.outputTokens ?? 0)} · cost $${(usage.aggregateUsage?.totalCost ?? usage.usage?.totalCost ?? 0).toFixed(4)}`
+              : undefined
+          }
+        >
+          {!sessionId
+            ? "no session"
+            : usage?.contextTokens != null
+              ? `${formatTokenCount(usage.contextTokens)}${usage.contextWindow ? ` / ${formatTokenCount(usage.contextWindow)} (${Math.round((usage.contextTokens / usage.contextWindow) * 100)}%)` : " tokens"}`
+              : "—"}
         </span>
+        {compactNotice && <span className="text-fg-muted">{compactNotice}</span>}
+        {compactError && (
+          <span className="text-severity-critical">{compactError}</span>
+        )}
       </div>
 
-      {/* Compact button (A-0f) -- no public compact() method in Cline SDK */}
+      {/* Compact button (A-0f) -- manual compaction via Cline compaction state */}
       <button
-        disabled
-        title="Manual compaction not yet supported by Cline SDK"
-        className="rounded border border-border bg-bg-elevated px-2 py-1.5 text-xs font-mono text-fg/60 disabled:opacity-60"
+        onClick={() => void compactSession()}
+        disabled={!sessionId || sending || compacting}
+        title={
+          sending
+            ? "Wait for the current turn to finish"
+            : !sessionId
+              ? "Start a chat first"
+              : "Compact this session's working context"
+        }
+        className="rounded border border-border bg-bg-elevated px-2 py-1.5 text-xs font-mono text-fg hover:bg-surface-hover disabled:opacity-60"
       >
-        Compact
+        {compacting ? "Compacting…" : "Compact"}
       </button>
       </div>
 

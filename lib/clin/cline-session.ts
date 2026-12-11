@@ -9,11 +9,18 @@ import {
   ClineCore,
   ContentBlock,
   CoreSessionEvent,
+  createContextCompactionPrepareTurn,
+  createProviderConfig,
+  createSessionCompactionState,
   formatProviderOAuthApiKey,
+  getCurrentContextSize,
   MessageWithMetadata,
+  projectSessionCompactionState,
   ThinkingContent,
 } from "@cline/sdk";
+import { estimateRequestInputTokens } from "@cline/shared";
 import type { AgentTool } from "@cline/shared";
+import type { SessionAccumulatedUsage, SessionHistoryMetadata } from "@cline/sdk";
 
 import { getClineOAuthToken, getValidClineOAuthToken, clearClineAuthSession } from "@/lib/clin/token-store";
 import { _sessionOwner } from "@/lib/clin/session-owner";
@@ -5322,6 +5329,207 @@ export async function listClineSessions(limit = 50): Promise<unknown[]> {
 export async function getClineSession(sessionId: string): Promise<unknown | undefined> {
   const core = await getCline();
   return core.get(sessionId);
+}
+
+// ---------------------------------------------------------------------------
+// Context usage + manual compaction
+// ---------------------------------------------------------------------------
+
+export interface ClineSessionUsage {
+  usage?: SessionAccumulatedUsage;
+  aggregateUsage?: SessionAccumulatedUsage;
+  contextTokens?: number;
+  contextWindow?: number;
+}
+
+function providerConfigFor(creds: ClineCredentials, modelId: string) {
+  return createProviderConfig({
+    provider: creds.providerId,
+    apiKey: creds.apiKey,
+    model: modelId,
+    ...(creds.baseUrl ? { baseUrl: creds.baseUrl } : {}),
+  });
+}
+
+function contextWindowFor(
+  config: ReturnType<typeof createProviderConfig>,
+  modelId: string,
+): number | undefined {
+  const info =
+    config.knownModels?.[modelId] ??
+    (config.modelInfo?.id === modelId ? config.modelInfo : undefined);
+  return info?.maxInputTokens ?? info?.contextWindow;
+}
+
+async function readCanonicalClineMessages(
+  core: ClineCore,
+  sessionId: string,
+): Promise<MessageWithMetadata[]> {
+  try {
+    const messages = await core.readMessages(sessionId);
+    if (messages.length > 0) return messages;
+  } catch {
+    // Fall back to the DB-backed transcript below.
+  }
+  return readClineMessages(sessionId).catch(() => []);
+}
+
+export async function getClineSessionUsage(
+  sessionId: string,
+  userId: string,
+): Promise<ClineSessionUsage> {
+  const core = await getCline();
+  const [summary, record] = await Promise.all([
+    core.getAccumulatedUsage(sessionId).catch(() => undefined),
+    core.get(sessionId).catch(() => undefined),
+  ]);
+  const metadata = (record?.metadata ?? {}) as SessionHistoryMetadata;
+
+  const messages = await readCanonicalClineMessages(core, sessionId);
+  let workingMessages = messages;
+  try {
+    const state = await core.readSessionCompactionState(sessionId);
+    if (state) {
+      workingMessages =
+        projectSessionCompactionState(state, messages) ?? messages;
+    }
+  } catch {
+    // No compaction sidecar (or it is stale) — use the canonical transcript.
+  }
+
+  const contextTokens =
+    getCurrentContextSize(workingMessages) ??
+    (workingMessages.length > 0
+      ? estimateRequestInputTokens({ messages: workingMessages })
+      : undefined);
+
+  let contextWindow: number | undefined;
+  const creds = await resolveClineCredentials(userId);
+  const providerId = record?.provider ?? creds?.providerId;
+  const modelId = record?.model ?? creds?.modelId;
+  if (creds && providerId && modelId) {
+    try {
+      contextWindow = contextWindowFor(providerConfigFor(creds, modelId), modelId);
+    } catch {
+      // Context window is optional — tokens still render without it.
+    }
+  }
+
+  return {
+    usage: summary?.usage ?? metadata.usage,
+    aggregateUsage: summary?.aggregateUsage ?? metadata.aggregateUsage,
+    contextTokens,
+    contextWindow,
+  };
+}
+
+export type CompactClineSessionError =
+  | "cline_disconnected"
+  | "session_cross_user_attachment"
+  | "no_messages"
+  | "model_unavailable"
+  | "provider_config_unavailable"
+  | "compaction_unavailable"
+  | "compaction_returned_no_messages"
+  | "transcript_changed"
+  | "cline_auth_failed"
+  | "compaction_failed";
+
+export interface CompactClineSessionResult {
+  compacted: boolean;
+  error?: CompactClineSessionError;
+}
+
+export async function compactClineSession(
+  sessionId: string,
+  userId: string,
+): Promise<CompactClineSessionResult> {
+  const owner = _sessionOwner.get(sessionId);
+  if (owner && owner !== userId) {
+    return { compacted: false, error: "session_cross_user_attachment" };
+  }
+
+  const creds = await resolveClineCredentials(userId);
+  if (!creds) return { compacted: false, error: "cline_disconnected" };
+
+  const core = await getCline();
+  const record = await core.get(sessionId).catch(() => undefined);
+  const providerId = record?.provider ?? creds.providerId;
+  const modelId = record?.model ?? creds.modelId;
+  if (!modelId) return { compacted: false, error: "model_unavailable" };
+
+  // Compaction state hashes the exact canonical transcript, so do not fall
+  // back to a separately-derived DB transcript here — a mismatch would make
+  // the SDK reject the saved state on the next turn.
+  const messages = await core.readMessages(sessionId).catch(() => []);
+  if (messages.length === 0) return { compacted: false, error: "no_messages" };
+
+  let providerConfig: ReturnType<typeof createProviderConfig>;
+  try {
+    providerConfig = providerConfigFor(creds, modelId);
+  } catch {
+    return { compacted: false, error: "provider_config_unavailable" };
+  }
+
+  const info =
+    providerConfig.knownModels?.[modelId] ??
+    (providerConfig.modelInfo?.id === modelId
+      ? providerConfig.modelInfo
+      : undefined);
+
+  const prepare = createContextCompactionPrepareTurn(
+    {
+      providerConfig,
+      providerId,
+      modelId,
+      apiKey: creds.apiKey,
+      ...(creds.baseUrl ? { baseUrl: creds.baseUrl } : {}),
+      sessionId,
+      compaction: {
+        enabled: true,
+        strategy: "agentic",
+        preserveRecentTokens: 0,
+      },
+    },
+    { mode: "manual" },
+  );
+  if (!prepare) return { compacted: false, error: "compaction_unavailable" };
+
+  try {
+    const result = await prepare({
+      agentId: sessionId,
+      conversationId: sessionId,
+      parentAgentId: null,
+      iteration: 0,
+      messages,
+      apiMessages: messages,
+      abortSignal: AbortSignal.timeout(120_000),
+      systemPrompt: "",
+      tools: [],
+      model: { id: modelId, provider: providerId, info },
+    });
+    if (!result?.messages?.length) {
+      return { compacted: false, error: "compaction_returned_no_messages" };
+    }
+
+    const state = createSessionCompactionState({
+      sourceMessages: messages,
+      compactedMessages: result.messages,
+      conversationId: sessionId,
+      systemPrompt: result.systemPrompt,
+    });
+    const { updated } = await core.updateSessionCompactionState(
+      sessionId,
+      state,
+    );
+    if (!updated) return { compacted: false, error: "transcript_changed" };
+    return { compacted: true };
+  } catch (err) {
+    return {
+      compacted: false,
+      error: isClineAuthError(err) ? "cline_auth_failed" : "compaction_failed",
+    };
+  }
 }
 
 export async function readClineMessages(sessionId: string): Promise<MessageWithMetadata[]> {
