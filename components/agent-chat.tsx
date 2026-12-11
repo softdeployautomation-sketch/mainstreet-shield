@@ -302,6 +302,35 @@ interface SessionRow {
   startedAt: string;
 }
 
+// The model streams one assistant turn as many interleaved text/thinking
+// segments. Merge each run of text+thinking between tool/action boundaries
+// into a single thinking block and a single text block, so a turn renders as
+// one response instead of one bubble per streamed fragment.
+function coalesceTurnBlocks(blocks: MessageBlock[]): MessageBlock[] {
+  const out: MessageBlock[] = [];
+  let thinking = "";
+  let text = "";
+  const flush = () => {
+    if (thinking.trim()) out.push({ type: "thinking", thinking });
+    if (text.trim()) out.push({ type: "text", text });
+    thinking = "";
+    text = "";
+  };
+  for (const b of blocks) {
+    if (b.type === "thinking") {
+      const t = b.thinking ?? "";
+      if (t) thinking += (thinking && !thinking.endsWith("\n") ? "\n" : "") + t;
+    } else if (b.type === "text") {
+      text += b.text ?? "";
+    } else {
+      flush();
+      out.push(b);
+    }
+  }
+  flush();
+  return out;
+}
+
 function trimTrailingThinking(blocks: MessageBlock[]): MessageBlock[] {
   let lastNonThinking = -1;
   for (let i = 0; i < blocks.length; i++) {
@@ -534,13 +563,14 @@ const MessageRow = memo(function MessageRow({
   onConfirm: (id: string) => void;
   onCancel: (id: string) => void;
 }) {
+  const blocks = msg.role === "assistant" ? coalesceTurnBlocks(msg.blocks) : msg.blocks;
   return (
     <div
       className={`animate-fade-up flex flex-col gap-1 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
     >
       {msg.role === "assistant" && (
         <>
-          {msg.blocks.map((block, i) => {
+          {blocks.map((block, i) => {
             if (block.type === "thinking") {
               return (
                 <ToolCard
@@ -616,7 +646,7 @@ const MessageRow = memo(function MessageRow({
               return (
                 <div
                   key={i}
-                  className={`rounded-xl px-3 py-2 text-sm max-w-[80%] bg-bg-elevated border border-border text-fg`}
+                  className={`rounded-xl px-3 py-2 text-sm max-w-[80%] max-h-[50vh] overflow-y-auto overscroll-contain bg-bg-elevated border border-border text-fg`}
                 >
                   <ChatMarkdown content={block.text ?? ""} />
                 </div>
@@ -643,7 +673,7 @@ const MessageRow = memo(function MessageRow({
       )}
       {msg.role === "user" && (
         <div
-          className={`rounded-xl px-3 py-2 text-sm max-w-[80%] bg-brand-600 text-white ml-auto`}
+          className={`rounded-xl px-3 py-2 text-sm max-w-[80%] max-h-[40vh] overflow-y-auto overscroll-contain bg-brand-600 text-white ml-auto`}
         >
           {msg.blocks.map((b, i) => {
             if (b.type === "text") {
