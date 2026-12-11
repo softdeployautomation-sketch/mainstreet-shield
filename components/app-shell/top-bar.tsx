@@ -4,6 +4,7 @@ import { Menu } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
+import { NotificationsBell } from "../notifications-bell";
 
 interface TopBarProps {
   user: { email: string; name: string | null; tier: string; role: string } | null;
@@ -38,6 +39,7 @@ export function TopBar({
               Tier {user.tier}
             </Badge>
           )}
+          <NotificationsBell />
           <ThemeToggle />
           <UserMenu user={user} onOpenChange={onMenuOpenChange} />
         </div>

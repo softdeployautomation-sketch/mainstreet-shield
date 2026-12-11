@@ -11,6 +11,7 @@ import {
   Plug,
   UserCircle,
   Clock,
+  Bell,
 } from "lucide-react";
 
 export const MONITORING_ITEMS: NavItem[] = [
@@ -122,6 +123,12 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/dashboard/agent",
     label: "AI Agent",
     icon: Bot,
+    minTier: "3",
+  },
+  {
+    href: "/dashboard/notifications",
+    label: "Notifications",
+    icon: Bell,
     minTier: "3",
   },
   { href: "/dashboard/workflows", label: "Workflows", icon: CheckCircle2 },
