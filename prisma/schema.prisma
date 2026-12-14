@@ -17,7 +17,8 @@ model User {
   email             String            @unique
   name              String?
   password          String?           // bcrypt hash
-  role              String            @default("user") // "user" | "admin"
+  emailVerified     DateTime?         // null until the email code is verified
+  role              String            @default("user") // "user" | "company_admin" | "admin"
   tier              String            @default("1")    // "1" | "3" | "5" — access tier
   referredBy        String?           // referral code that brought this user in
   referredByLinkId  String?           // FK to ReferralLink
@@ -31,18 +32,50 @@ model User {
   referredByRef     Referral[]        @relation("Referred")
   referralLink      ReferralLink?     // user's own shareable referral link
   company           Company?
+  companyMemberships CompanyMember[]
   workflows         Workflow[]
   contextDocSteps   ContextDocStep[]
   mssAgentSessions  MssAgentSession[]
   agentFindings     AgentFinding[]
   userSettings      UserSettings?
   clineAuthSession  ClineAuthSession?
+  clinePoolGrant    ClinePoolGrant?
+
+  // Telegram notification channel (Phase 3)
+  telegramEnabled           Boolean      @default(false)
+  telegramApprovalsEnabled  Boolean      @default(false)
+  telegramChatEnabled       Boolean      @default(false)
+  telegramChatId            String?
+  telegramLinkToken         String?
 
   // Notifications
   notifications     Notification[]    @relation("NotificationUser")
   notificationPreferences NotificationPreference? @relation("NotificationPreferenceUser")
   approvalTokens    ApprovalToken[]   @relation("ApprovalTokenUser")
   programs          Program[]
+  authCodes         AuthCode[]
+  browserAutomationRuns BrowserAutomationRun[]
+}
+
+// ---------------------------------------------------------------------------
+// Email auth codes — short-lived 6-digit codes for signup verification and
+// password reset. Raw codes are never stored; only an HMAC of the code.
+// ---------------------------------------------------------------------------
+model AuthCode {
+  id         String    @id @default(cuid())
+  email      String
+  purpose    String    // "signup" | "password_reset"
+  codeHash   String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  userId     String?
+  createdAt  DateTime  @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose, createdAt])
+  @@index([expiresAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -74,17 +107,21 @@ model ShieldLinuxVM {
 // Admin invite tokens for MainStreet Shield signups
 // ---------------------------------------------------------------------------
 model SignupInvite {
-  id        String   @id @default(cuid())
-  token     String   @unique
-  email     String?
-  usedById  String?
-  usedAt    DateTime?
-  expiresAt DateTime
-  createdBy String   // admin userId who created the invite
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  token       String   @unique
+  email       String?
+  usedById    String?
+  usedAt      DateTime?
+  expiresAt   DateTime
+  createdBy   String   // admin userId who created the invite
+  companyId   String?
+  role        String   @default("member") // member | admin
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
 
   usedBy User? @relation("InviteUsedBy", fields: [usedById], references: [id], onDelete: SetNull)
   creator User @relation("InviteCreatedBy", fields: [createdBy], references: [id])
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
 
 // ---------------------------------------------------------------------------
@@ -101,11 +138,30 @@ model Company {
   updatedAt   DateTime @updatedAt
 
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  members CompanyMember[]
+  signupInvites SignupInvite[]
   assets CompanyAsset[]
   groups CompanyAssetGroup[]
   workflows Workflow[]
   agentFindings AgentFinding[]
   programs Program[]
+}
+
+model CompanyMember {
+  id          String   @id @default(cuid())
+  companyId   String
+  userId      String   @unique
+  role        String   @default("member") // member | admin
+  permissions String[] @default([])
+  status      String   @default("active") // active | disabled
+  invitedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, userId])
 }
 
 // Assets a company wants secured / tested
@@ -445,8 +501,62 @@ model UserSettings {
   clineModelId    String?
   clineApiEndpoint String?
   autonomousEnabled Boolean @default(false) // MSS Agent autonomy toggle
+  clinePoolOptIn    Boolean @default(false) // use the admin Cline OAuth pool when own login is missing/limited
+
+  // Browser automation (Phase 4)
+  browserAutomationMode   String   @default("assisted") // off | assisted | full
+  browserAutomationMailbox String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// Browser automation runs — one row per MSS-started browser automation run
+// (login or signup) driven via Spacebreaker solver + Spaceworker browser.
+// ---------------------------------------------------------------------------
+model BrowserAutomationRun {
+  id               String   @id @default(cuid())
+  userId           String
+  targetUrl        String
+  spacebreakerSlug String
+  sessionId        Int?
+  jobId            Int?
+  mode             String   // login | signup
+  automationMode   String   // off | assisted | full (snapshot of UserSettings at start time)
+  status           String   // queued | running | awaiting_code | awaiting_device | awaiting_human | succeeded | failed | canceled
+  stage            String   // email | spinner | code_entry | canceled | ...
+  blockerType      String?
+  blockerDetail    Json?
+  liveUrl          String?
+  accountEmail     String
+  passwordEnc      String? // AES-GCM encrypted via lib/crypto.ts encryptSecret/decryptSecret
+  authorizationRef String?
+  lastError        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeRequests BrowserAutomationCodeRequest[]
+
+  @@index([userId, status])
+  @@index([sessionId])
+}
+
+// ---------------------------------------------------------------------------
+// Browser automation code requests — one pending OTP request per run at a time.
+// ---------------------------------------------------------------------------
+model BrowserAutomationCodeRequest {
+  id         String   @id @default(cuid())
+  runId      String
+  run        BrowserAutomationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  userId     String
+  channel    String   // telegram | email
+  status     String   // pending | answered | expired | superseded
+  expiresAt  DateTime
+  answeredAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([runId, status])
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +588,46 @@ model ClineAuthSession {
 // MssAgentSession → error. One taskId = exactly one chatSessionId (chat-origin
 // scans pin their session; workflow/api scans fall back to the last session).
 // ---------------------------------------------------------------------------:
+// ---------------------------------------------------------------------------
+// ClineAuthSlot — admin-managed pool of Cline OAuth accounts. Users with an
+// active grant + opt-in can borrow a slot when their own login is missing or
+// the slot rotates on a daily request limit.
+// ---------------------------------------------------------------------------
+model ClineAuthSlot {
+  id                   String    @id @default(cuid())
+  label                String
+  email                String?
+  clineOAuthTokenEnc   String    @default("")
+  clineRefreshTokenEnc String?
+  expiresAt            DateTime?
+  status               String    @default("active") // active | limited | disabled
+  dailyLimit           Int       @default(20)
+  usageDate            DateTime? @db.Date
+  usageCount           Int       @default(0)
+  lastUsedAt           DateTime?
+  lastError            String?
+  connectedAt          DateTime?
+  deviceCode           String?
+  userCode             String?
+  deviceCodeExpiresAt  DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([status])
+}
+
+model ClinePoolGrant {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  grantedById     String
+  preferredSlotId String?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model AgentScanLink {
   id            String   @id @default(cuid())
   taskId        String   @unique
@@ -604,19 +754,21 @@ model MemoryReview {
 // Notification outbox — queued before send
 // ---------------------------------------------------------------------------
 model Notification {
-  id          String   @id @default(cuid())
-  userId      String   // MSS user who receives it
-  type        String   // "workflow_approval" | "scan_complete" | "finding_new" | "system_alert"
-  channel     String   // "email" | "in_app"
-  status      String   @default("pending") // pending | sent | failed | read
-  subject     String?
-  body        String?
-  metadata    Json?    // workflowId, runId, stepId, assetId, etc. as needed
-  sentAt      DateTime?
-  failedAt    DateTime?
-  error       String?
-  createdAt   DateTime @default(now())
-  readAt      DateTime?
+  id              String   @id @default(cuid())
+  userId          String   // MSS user who receives it
+  type            String   // "workflow_approval" | "scan_complete" | "finding_new" | "system_alert" | "agent_blocked"
+  channel         String   // "email" | "telegram" | "in_app"
+  status          String   @default("pending") // pending | sent | failed | read
+  subject         String?
+  body            String?
+  metadata        Json?    // workflowId, runId, stepId, assetId, etc. as needed
+  sentAt          DateTime?
+  telegramSentAt  DateTime?   // Phase 3: when Telegram was sent (first channel)
+  emailFallbackSentAt DateTime? // Phase 3: when email fallback was sent
+  failedAt        DateTime?
+  error           String?
+  createdAt       DateTime @default(now())
+  readAt          DateTime?
 
   user   User @relation("NotificationUser", fields: [userId], references: [id])
 
