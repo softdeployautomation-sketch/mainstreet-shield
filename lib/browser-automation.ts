@@ -4,7 +4,6 @@ import { timingSafeEqual } from "node:crypto";
 
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { sendTelegramMessage } from "@/lib/telegram";
 import { buildDeepLink } from "@/lib/email";
 
 // ---------------------------------------------------------------------------
